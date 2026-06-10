@@ -1,0 +1,55 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lims
+      POSTGRES_PASSWORD: lims
+      POSTGRES_DB: lims
+    ports:
+      - "5432:5432"
+    volumes:
+      - lims_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lims"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: lims
+      MINIO_ROOT_PASSWORD: limsminio123
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - lims_minio:/data
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://lims:lims@db:5432/lims
+      LIMS_DATA_DIR: /data/LIMS
+      AUTO_SEED: "true"
+    volumes:
+      - /data/LIMS:/data/LIMS:ro
+      - lims_uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  lims_pgdata:
+  lims_minio:
+  lims_uploads:

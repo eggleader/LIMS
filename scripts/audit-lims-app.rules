@@ -1,0 +1,4 @@
+# Monitor deletions under LIMS backend app (unlink / rmdir)
+# Install: sudo bash /data/LIMS/scripts/setup-auditd-lims.sh
+
+-w /data/LIMS/backend/app -p wa -k lims_app_delete

@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Secrets & local config
+backend/.env
+*.pem
+*.key
+
+# Database & large binaries
+backend/lims.db
+backend/logs/
+backend/uvicorn.log
+backups/**/lims.db
+
+# Staging / temp
+/tmp/
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Archives & duplicates (keep in backups/, not tracked)
+backend_v0528/
+
+# OS
+.DS_Store
+Thumbs.db
