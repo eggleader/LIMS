@@ -16,8 +16,10 @@ from app.services.hub_dcs_volume import compute_dcs_data_volume
 from app.services.hub_sequencing import compute_sequencing_progress
 from app.services.project_service import period_bounds
 from app.services.hub_lookup import hub_lookup, hub_search_suggestions
+from app.services.hub_species_class import aggregate_brms_by_class
 from app.services.hub_stats_counts import (
     _count_brms_in_range,
+    apply_brms_stats_scope,
     collect_stats_years,
     count_dcs_production_samples,
     count_zblims_derivatives,
@@ -103,7 +105,50 @@ def _count_stmt(model, project_id: str | None, start: datetime | None, end: date
         stmt = stmt.where(tcol >= start, tcol < end)
     if project_id:
         stmt = stmt.where(model.project_id == project_id)
+    if model is BrmsSample:
+        stmt = apply_brms_stats_scope(stmt)
     return stmt
+
+
+def _pct(part: int, total: int) -> float:
+    if total <= 0:
+        return 0.0
+    return round(part / total * 100, 1)
+
+
+async def _module_project_timeline(
+    db: AsyncSession,
+    allowed_ids: list[str] | None,
+    project_id: str | None,
+    timeline_spec: list[tuple[str, datetime, datetime]],
+    module: str,
+) -> list[dict]:
+    """按时间桶 + 归属项目拆分单模块数据量（用于占比图）。"""
+    projects_r = await db.execute(select(Project).order_by(Project.name))
+    projects = [
+        p
+        for p in projects_r.scalars().all()
+        if (not project_id or p.id == project_id)
+        and (allowed_ids is None or p.id in allowed_ids)
+    ]
+    rows: list[dict] = []
+    for label, d0, d1 in timeline_spec:
+        segments: list[dict] = []
+        for proj in projects:
+            if module == "brms":
+                stmt = _count_stmt(BrmsSample, proj.id, d0, d1)
+                stmt = filter_stmt_by_projects(stmt, BrmsSample, allowed_ids)
+                val = (await db.execute(stmt)).scalar() or 0
+            elif module == "zblims":
+                val = await count_zblims_derivatives(db, allowed_ids, proj.id, d0, d1)
+            else:
+                val = await count_dcs_production_samples(db, allowed_ids, proj.id, d0, d1)
+            if val > 0:
+                segments.append(
+                    {"project_id": proj.id, "name": proj.name, "value": val, "color": proj.color}
+                )
+        rows.append({"label": label, "segments": segments, "total": sum(s["value"] for s in segments)})
+    return rows
 
 
 async def _hub_analytics_data(
@@ -215,6 +260,7 @@ async def _hub_analytics_data(
         brms_stmt = brms_stmt.where(brms_t >= start, brms_t < end)
     if project_id:
         brms_stmt = brms_stmt.where(BrmsSample.project_id == project_id)
+    brms_stmt = apply_brms_stats_scope(brms_stmt)
     brms_stmt = filter_stmt_by_projects(brms_stmt, BrmsSample, allowed_ids)
     brms_rows = (await db.execute(brms_stmt)).all()
     by_host, by_province = aggregate_brms_host_geo(brms_rows)
@@ -225,8 +271,50 @@ async def _hub_analytics_data(
         kind_stmt = kind_stmt.where(brms_t >= start, brms_t < end)
     if project_id:
         kind_stmt = kind_stmt.where(BrmsSample.project_id == project_id)
+    kind_stmt = apply_brms_stats_scope(kind_stmt)
     kind_stmt = filter_stmt_by_projects(kind_stmt, BrmsSample, allowed_ids)
     by_sample_kind = aggregate_sample_kind((await db.execute(kind_stmt)).all())
+
+    by_class = await aggregate_brms_by_class(db, allowed_ids, project_id, start, end)
+
+    module_share_timeline = []
+    for t in timeline:
+        total = t["brms"] + t["zblims"] + t["dcslims"]
+        module_share_timeline.append(
+            {
+                **t,
+                "total": total,
+                "brms_pct": _pct(t["brms"], total),
+                "zblims_pct": _pct(t["zblims"], total),
+                "dcslims_pct": _pct(t["dcslims"], total),
+            }
+        )
+
+    timeline_spec: list[tuple[str, datetime, datetime]] = []
+    if all_years:
+        years_list = await collect_stats_years(db, allowed_ids, project_id)
+        for yr in sorted(years_list):
+            timeline_spec.append((str(yr), datetime(yr, 1, 1), datetime(yr + 1, 1, 1)))
+    elif period == "month":
+        from calendar import monthrange
+
+        days = monthrange(y, m)[1]
+        for day in range(1, days + 1):
+            d0 = datetime(y, m, day)
+            d1 = datetime(y, m, day + 1) if day < days else end
+            timeline_spec.append((f"{m}/{day}", d0, d1))
+    else:
+        for mo in range(1, 13):
+            d0 = datetime(y, mo, 1)
+            d1 = datetime(y, mo + 1, 1) if mo < 12 else end
+            if d0 >= end:
+                break
+            timeline_spec.append((f"{y}-{mo:02d}", d0, d1))
+
+    module_project_timeline = {
+        mod: await _module_project_timeline(db, allowed_ids, project_id, timeline_spec, mod)
+        for mod in ("brms", "zblims", "dcslims")
+    }
 
     sequencing_progress = await compute_sequencing_progress(
         db, allowed_ids, project_id, start, end
@@ -272,6 +360,9 @@ async def _hub_analytics_data(
         "by_host": by_host,
         "by_province": by_province,
         "by_sample_kind": by_sample_kind,
+        "by_class": by_class,
+        "module_share_timeline": module_share_timeline,
+        "module_project_timeline": module_project_timeline,
         "sequencing_progress": sequencing_progress,
     }
 
@@ -329,6 +420,8 @@ async def hub_stats(
         stmt = select(func.count()).select_from(model)
         if project_id:
             stmt = stmt.where(model.project_id == project_id)
+        if model is BrmsSample:
+            stmt = apply_brms_stats_scope(stmt)
         stmt = filter_stmt_by_projects(stmt, model, allowed_ids)
         if link_pending:
             stmt = stmt.where(model.link_status == "pending")

@@ -145,18 +145,28 @@ async def compute_dcs_data_volume(
         "rows_with_data": rows_with_read,
         "rows_without_data": rows_without_read,
         "sam_base_num": {
-            "unit": "Gb",
+            "unit": "Tb",
+            "raw_unit": "Gb",
             "samples_with_value": len(samples_with_base),
             "rows_with_value": sum(1 for r in runs if extract_sam_base_gb(r) is not None),
-            "total": _round(base_total),
-            "average": _round(base_total / len(samples_with_base)) if samples_with_base else None,
+            "total": _round(base_total / 1000 if base_total is not None else None),
+            "average": _round(base_total / len(samples_with_base) / 1000)
+            if samples_with_base
+            else None,
+            "total_gb": _round(base_total),
+            "average_gb": _round(base_total / len(samples_with_base)) if samples_with_base else None,
         },
         "sam_read_num": {
-            "unit": "Mb",
+            "unit": "Gb",
+            "raw_unit": "Mb",
             "samples_with_value": len(samples_with_read),
             "rows_with_value": rows_with_read,
-            "total": _round(read_total),
-            "average": _round(read_total / len(samples_with_read)) if samples_with_read else None,
+            "total": _round(read_total / 1000 if read_total is not None else None),
+            "average": _round(read_total / len(samples_with_read) / 1000)
+            if samples_with_read
+            else None,
+            "total_mb": _round(read_total),
+            "average_mb": _round(read_total / len(samples_with_read)) if samples_with_read else None,
         },
         "field_notes": {
             "base": "samBaseNum（回退 BaseNum / raw_data_gb）",

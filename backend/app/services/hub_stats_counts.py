@@ -16,6 +16,11 @@ from app.services.submitted_at_util import sql_year_label, stats_time_column
 _STATS_MODELS = (BrmsSample, ZblimsExtraction, DcslimsSequencingRun)
 
 
+def apply_brms_stats_scope(stmt):
+    """混样池等标记为 exclude_from_stats 的 BRMS 记录不计入统计。"""
+    return stmt.where(BrmsSample.exclude_from_stats.is_(False))
+
+
 def _time_filter(model, start: datetime | None, end: datetime | None):
     if start is None or end is None:
         return None
@@ -87,6 +92,7 @@ async def _count_brms_in_range(
         stmt = stmt.where(*tf)
     if project_id:
         stmt = stmt.where(BrmsSample.project_id == project_id)
+    stmt = apply_brms_stats_scope(stmt)
     stmt = filter_stmt_by_projects(stmt, BrmsSample, allowed_ids)
     return (await db.execute(stmt)).scalar() or 0
 

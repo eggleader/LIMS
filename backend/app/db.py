@@ -44,6 +44,8 @@ async def init_db() -> None:
         await conn.run_sync(Base.metadata.create_all)
         if conn.dialect.name == "sqlite":
             await _sqlite_migrate(conn)
+        elif conn.dialect.name == "postgresql":
+            await _postgres_migrate(conn)
 
 
 async def _sqlite_migrate(conn) -> None:
@@ -93,6 +95,48 @@ async def _sqlite_migrate(conn) -> None:
             sa.text(f"UPDATE {table} SET updated_at = entered_at WHERE updated_at IS NULL")
         )
     await _migrate_zblims_remove_derivative_unique(conn)
+
+
+async def _postgres_migrate(conn) -> None:
+    """PostgreSQL 轻量补列（无 Alembic）。"""
+    import sqlalchemy as sa
+
+    async def _has_column(table: str, col: str) -> bool:
+        r = await conn.execute(
+            sa.text(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_name = :t AND column_name = :c"
+            ),
+            {"t": table, "c": col},
+        )
+        return r.first() is not None
+
+    if not await _has_column("brms_samples", "exclude_from_stats"):
+        await conn.execute(
+            sa.text(
+                "ALTER TABLE brms_samples ADD COLUMN exclude_from_stats BOOLEAN "
+                "NOT NULL DEFAULT FALSE"
+            )
+        )
+        await conn.execute(
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS ix_brms_samples_exclude_from_stats "
+                "ON brms_samples (exclude_from_stats)"
+            )
+        )
+    if not await _has_column("brms_samples", "is_mixed_pool"):
+        await conn.execute(
+            sa.text(
+                "ALTER TABLE brms_samples ADD COLUMN is_mixed_pool BOOLEAN "
+                "NOT NULL DEFAULT FALSE"
+            )
+        )
+        await conn.execute(
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS ix_brms_samples_is_mixed_pool "
+                "ON brms_samples (is_mixed_pool)"
+            )
+        )
 
 
 async def _migrate_zblims_remove_derivative_unique(conn) -> None:

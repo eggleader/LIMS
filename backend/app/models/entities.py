@@ -60,6 +60,7 @@ class Project(Base):
     samples: Mapped[list["BrmsSample"]] = relationship(back_populates="project")
     extractions: Mapped[list["ZblimsExtraction"]] = relationship(back_populates="project")
     sequencing_runs: Mapped[list["DcslimsSequencingRun"]] = relationship(back_populates="project")
+    lab_experiments: Mapped[list["LabExperimentRecord"]] = relationship(back_populates="project")
     import_logs: Mapped[list["ImportLog"]] = relationship(back_populates="project")
     user_grants: Mapped[list["UserProjectGrant"]] = relationship(back_populates="project")
 
@@ -155,11 +156,24 @@ class BrmsSample(Base):
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
 
+    exclude_from_stats: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    is_mixed_pool: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+
     project: Mapped["Project | None"] = relationship(back_populates="samples")
     extractions: Mapped[list["ZblimsExtraction"]] = relationship(back_populates="brms_sample")
     sequencing_runs: Mapped[list["DcslimsSequencingRun"]] = relationship(
         back_populates="brms_sample"
     )
+    mixed_pool_members: Mapped[list["MixedSampleMember"]] = relationship(
+        back_populates="pool_sample",
+        foreign_keys="MixedSampleMember.pool_brms_id",
+        cascade="all, delete-orphan",
+    )
+    mixed_as_member: Mapped[list["MixedSampleMember"]] = relationship(
+        back_populates="member_sample",
+        foreign_keys="MixedSampleMember.member_brms_id",
+    )
+    lab_experiments: Mapped[list["LabExperimentRecord"]] = relationship(back_populates="brms_sample")
 
 
 class ZblimsExtraction(Base):
@@ -271,3 +285,86 @@ class ImportLog(Base):
 
     project: Mapped["Project | None"] = relationship(back_populates="import_logs")
     uploader: Mapped["User | None"] = relationship(foreign_keys=[uploaded_by])
+
+
+class SpeciesClassMapping(Base):
+    """物种 → 纲（分类）对照表，供首页按纲统计。"""
+
+    __tablename__ = "species_class_mappings"
+    __table_args__ = (UniqueConstraint("host_species", name="uq_species_class_host"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    host_species: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    taxonomic_class: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class MixedSampleMember(Base):
+    """混样池 BRMS 记录 ↔ 组成样本 BRMS 记录。"""
+
+    __tablename__ = "mixed_sample_members"
+    __table_args__ = (
+        UniqueConstraint("pool_brms_id", "member_brms_id", name="uq_mixed_pool_member"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    pool_brms_id: Mapped[str] = mapped_column(
+        ForeignKey("brms_samples.id", ondelete="CASCADE"), index=True
+    )
+    member_brms_id: Mapped[str] = mapped_column(
+        ForeignKey("brms_samples.id", ondelete="CASCADE"), index=True
+    )
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    pool_sample: Mapped["BrmsSample"] = relationship(
+        back_populates="mixed_pool_members", foreign_keys=[pool_brms_id]
+    )
+    member_sample: Mapped["BrmsSample"] = relationship(
+        back_populates="mixed_as_member", foreign_keys=[member_brms_id]
+    )
+
+
+class LabExperimentRecord(Base):
+    """实验管理：病原样本实验流程记录。"""
+
+    __tablename__ = "lab_experiment_records"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    brms_sample_id: Mapped[str | None] = mapped_column(
+        ForeignKey("brms_samples.id", ondelete="SET NULL"), index=True
+    )
+    experiment_type: Mapped[str | None] = mapped_column(String(64), index=True)
+    lab_code: Mapped[str | None] = mapped_column(String(64), index=True)
+    storage_location: Mapped[str | None] = mapped_column(String(128))
+    lab_sample_name: Mapped[str | None] = mapped_column(String(100), index=True)
+    customer_sample_name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    topic: Mapped[str | None] = mapped_column(String(255))
+    pool_type: Mapped[str | None] = mapped_column(String(32))
+    sample_source: Mapped[str | None] = mapped_column(String(64))
+    sample_type: Mapped[str | None] = mapped_column(String(64))
+    library_date: Mapped[str | None] = mapped_column(String(64))
+    sequencing_mode: Mapped[str | None] = mapped_column(String(64))
+    task_order: Mapped[str | None] = mapped_column(String(64))
+    target_data_gb: Mapped[str | None] = mapped_column(String(64))
+    notes: Mapped[str | None] = mapped_column(Text)
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), index=True
+    )
+    import_log_id: Mapped[str | None] = mapped_column(
+        ForeignKey("import_logs.id", ondelete="SET NULL"), index=True
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    entered_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    raw: Mapped[dict[str, Any] | None] = mapped_column(_json_type())
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    project: Mapped["Project | None"] = relationship(back_populates="lab_experiments")
+    brms_sample: Mapped["BrmsSample | None"] = relationship(back_populates="lab_experiments")
