@@ -609,9 +609,33 @@ const App = {
       labexp: '/api/labexp',
     }[page.value] || ''));
 
+    const LABEXP_PREVIEW_FIXED = ['客户样本名', '项目'];
+
     const previewColumns = computed(() => {
       if (!mod.preview?.columns?.length) return [];
-      return mod.preview.columns.filter(Boolean).map((name) => ({
+      const cols = mod.preview.columns.filter(Boolean);
+      if (page.value === 'labexp') {
+        const out = [];
+        for (const name of LABEXP_PREVIEW_FIXED) {
+          if (!cols.includes(name)) continue;
+          out.push({
+            prop: name,
+            label: name,
+            minWidth: Math.max(100, String(name).length * 11),
+            fixed: true,
+          });
+        }
+        for (const name of cols) {
+          if (LABEXP_PREVIEW_FIXED.includes(name) || name === '系统校验') continue;
+          out.push({
+            prop: name,
+            label: name,
+            minWidth: Math.max(90, String(name).length * 11),
+          });
+        }
+        return out;
+      }
+      return cols.map((name) => ({
         prop: name, label: name, minWidth: Math.max(90, String(name).length * 11),
       }));
     });
@@ -2913,7 +2937,7 @@ const App = {
                   <el-tag v-else type="success" size="small">OK</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column v-for="c in previewColumns" :key="c.prop" :label="c.label" :min-width="c.minWidth">
+              <el-table-column v-for="c in previewColumns" :key="c.prop" :label="c.label" :min-width="c.minWidth" :fixed="c.fixed || false">
                 <template #default="{row}">
                   <el-input v-model="row[c.prop]" size="small" clearable />
                 </template>
