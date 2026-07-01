@@ -328,3 +328,37 @@ async def brms_import(
         }
     finally:
         os.unlink(path)
+
+
+@router.post("/mixed-pools/import/preview")
+async def mixed_pools_preview(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    path = await save_upload(file)
+    try:
+        from app.services.mixed_pool_import import parse_mixed_pool_rows, preview_mixed_pools
+
+        rows = parse_mixed_pool_rows(path)
+        return await preview_mixed_pools(db, rows)
+    finally:
+        os.unlink(path)
+
+
+@router.post("/mixed-pools/import/commit")
+async def mixed_pools_commit(
+    body: ImportCommitRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.mixed_pool_import import commit_mixed_pools
+
+    result = await commit_mixed_pools(db, body.rows or [], user.id)
+    await db.commit()
+    return ImportCommitResponse(
+        import_log_id="mixed",
+        success_rows=result["success_rows"],
+        failed_rows=result["failed_rows"],
+        total_rows=result["total_rows"],
+    )

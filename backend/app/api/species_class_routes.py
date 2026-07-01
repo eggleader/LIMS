@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_system_manager
 from app.db import get_db
 from app.models import SpeciesClassMapping, User
+from app.services.species_class_seed import seed_species_class_from_brms
 
 router = APIRouter(prefix="/api/species-class", tags=["species-class"])
 
@@ -62,6 +63,17 @@ async def upsert_mapping(
         db.add(row)
     await db.commit()
     return {"id": row.id, "host_species": row.host_species, "taxonomic_class": row.taxonomic_class}
+
+
+@router.post("/auto-seed")
+async def auto_seed_mappings(
+    overwrite: bool = False,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_system_manager),
+):
+    result = await seed_species_class_from_brms(db, overwrite=overwrite)
+    await db.commit()
+    return result
 
 
 @router.delete("/{mapping_id}")

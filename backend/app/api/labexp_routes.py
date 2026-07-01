@@ -6,9 +6,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api._excel_helper import to_excel_read_response
-from app.api.deps import ensure_project_import, get_allowed_project_ids
+from app.api.deps import get_allowed_project_ids
 from app.auth import get_current_user
-from app.config import settings
 from app.db import get_db
 from app.models import User
 from app.schemas.excel_read_schemas import ExcelReadResponse
@@ -53,7 +52,7 @@ async def excel_read(
     file: UploadFile = File(...),
     _user: User = Depends(get_current_user),
 ):
-    path = save_upload(file, settings.upload_dir)
+    path = await save_upload(file)
     try:
         parsed = LabExperimentService().importer.parse(path)
         return to_excel_read_response(parsed, path.name)
@@ -67,7 +66,7 @@ async def import_preview(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ):
-    path = save_upload(file, settings.upload_dir)
+    path = await save_upload(file)
     try:
         return await flow.preview_labexp(db, path, file.filename)
     finally:
@@ -80,7 +79,6 @@ async def import_commit(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_project_import(db, user, body.project_id, body.project_name)
     log = await flow.commit_labexp(
         db,
         body.rows or [],

@@ -17,6 +17,11 @@ const IMPORT_TEMPLATES = {
         file: '华大送样表格（模版）.xlsx',
         hint: '华大送样表；含一行示例，上传时自动跳过',
       },
+      {
+        label: '混样登记模板',
+        file: '混样登记-模板.xlsx',
+        hint: '登记混样池 ID 与组成样本；不计入 BRMS 统计',
+      },
     ],
     uploadTips: [
       '请下载「BRMS模版」填写；第 4 行为表头，第 5 行为示例（可不删），第 6 行起为真实数据。',
@@ -963,47 +968,31 @@ const App = {
       if (proportionChartRef.value) {
         proportionChart = initChart(proportionChart, proportionChartRef, forceReinit);
         const mod = hubProportionModule.value;
-        const labels = (a.timeline || []).map((t) => t.label);
-        let series = [];
-        let titleText = `三模块数据占比（${a.range_label || '全部年份'}）`;
-        if (mod === 'share') {
-          const share = a.module_share_timeline || a.timeline || [];
-          series = [
-            { name: 'BRMS', type: 'bar', stack: 'pct', data: share.map((t) => t.brms_pct ?? 0), itemStyle: { color: colors.brms } },
-            { name: 'ZBLIMS', type: 'bar', stack: 'pct', data: share.map((t) => t.zblims_pct ?? 0), itemStyle: { color: colors.zblims } },
-            { name: 'DCSLIMS', type: 'bar', stack: 'pct', data: share.map((t) => t.dcslims_pct ?? 0), itemStyle: { color: colors.dcslims } },
-          ];
-        } else {
-          const rows = (a.module_project_timeline || {})[mod] || [];
-          const projLabels = rows.map((r) => r.label);
-          const projNames = [...new Set(rows.flatMap((r) => (r.segments || []).map((s) => s.name)))];
-          titleText = `${mod.toUpperCase()} 按项目（${a.range_label || '全部年份'}）`;
-          series = projNames.map((name) => ({
-            name,
-            type: 'bar',
-            stack: 'proj',
-            data: rows.map((r) => (r.segments || []).find((s) => s.name === name)?.value || 0),
-            itemStyle: { color: (rows.flatMap((r) => r.segments || []).find((s) => s.name === name) || {}).color },
-          }));
-          proportionChart?.setOption({
-            title: { ...chartTitle, text: titleText },
-            tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-            legend: { bottom: 4, type: 'scroll' },
-            grid: { left: 48, right: 20, top: 44, bottom: 52 },
-            xAxis: { type: 'category', data: projLabels },
-            yAxis: { type: 'value', minInterval: 1 },
-            series,
-          });
-          proportionChart?.resize();
-          return;
-        }
+        const timeline = a.timeline || [];
+        const labels = timeline.map((t) => t.label);
+        const modNames = { brms: 'BRMS', zblims: 'ZBLIMS', dcslims: 'DCSLIMS' };
+        const titleText = mod === 'share'
+          ? `三模块数据占比（${a.range_label || '全部年份'}）`
+          : `${modNames[mod] || mod} 数据占比（${a.range_label || '全部年份'}）`;
+        const series = mod === 'share'
+          ? [
+              { name: 'BRMS', type: 'bar', stack: 'total', data: timeline.map((t) => t.brms), itemStyle: { color: colors.brms } },
+              { name: 'ZBLIMS', type: 'bar', stack: 'total', data: timeline.map((t) => t.zblims), itemStyle: { color: colors.zblims } },
+              { name: 'DCSLIMS', type: 'bar', stack: 'total', data: timeline.map((t) => t.dcslims), itemStyle: { color: colors.dcslims } },
+            ]
+          : [{
+              name: modNames[mod] || mod,
+              type: 'bar',
+              data: timeline.map((t) => t[mod] ?? 0),
+              itemStyle: { color: colors[mod] || '#909399' },
+            }];
         proportionChart?.setOption({
           title: { ...chartTitle, text: titleText },
-          tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-          legend: { bottom: 4, type: 'scroll' },
+          tooltip: { trigger: 'axis' },
+          legend: mod === 'share' ? { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], bottom: 4 } : { show: false },
           grid: { left: 48, right: 20, top: 44, bottom: 52 },
           xAxis: { type: 'category', data: labels },
-          yAxis: { type: 'value', minInterval: mod === 'share' ? 0 : 1, max: mod === 'share' ? 100 : undefined, axisLabel: mod === 'share' ? { formatter: '{value}%' } : undefined },
+          yAxis: { type: 'value', minInterval: 1 },
           series,
         });
         proportionChart?.resize();
@@ -1362,8 +1351,16 @@ const App = {
         const skipped = mod.preview.skipped_identical_preview ?? dup.identical ?? 0;
         const actionable = mod.preview.actionable_row_count ?? (mod.preview.rows?.length || 0);
         let tip = `预览：文件共 ${mod.preview.total_rows} 行`;
-        if (skipped) tip += `，${skipped} 行与库内完全相同已自动跳过`;
-        tip += `，待处理 ${actionable} 行（新增 ${dup.new ?? 0} · 有差异 ${dup.conflict ?? 0}）`;
+        if (mod.preview.skipped_not_in_brms) tip += `，${mod.preview.skipped_not_in_brms} 行不在 BRMS 已跳过`;
+        if (mod.preview.skipped_identical_preview ?? dup.identical) {
+          const skipped = mod.preview.skipped_identical_preview ?? dup.identical ?? 0;
+          if (skipped) tip += `，${skipped} 行与库内完全相同已自动跳过`;
+        }
+        if (page.value !== 'labexp') {
+          tip += `，待处理 ${actionable} 行（新增 ${dup.new ?? 0} · 有差异 ${dup.conflict ?? 0}）`;
+        } else {
+          tip += `，可导入 ${mod.preview.valid_rows ?? actionable} 行`;
+        }
         if (mod.preview.truncated && actionable > (mod.preview.display_row_count || 0)) {
           tip += `；下表最多展示 ${mod.preview.preview_ui_limit || 500} 行，提交时将合并全部待处理行`;
         }
@@ -1555,7 +1552,7 @@ const App = {
         const ok = await confirmBrmsImportSummary();
         if (!ok) return;
       }
-      if (['brms', 'zblims', 'dcslims', 'labexp'].includes(page.value)) {
+      if (['brms', 'zblims', 'dcslims'].includes(page.value)) {
         const unresolved = (mod.preview.rows || []).filter(
           (r) => r._dup_status === 'conflict' && !r._dup_action
         );
@@ -1564,14 +1561,14 @@ const App = {
           return;
         }
       }
-      const needBatchSubmitted = !(page.value === 'brms' && brmsPerRowSubmitted.value);
+      const needBatchSubmitted = page.value !== 'labexp' && !(page.value === 'brms' && brmsPerRowSubmitted.value);
       if (needBatchSubmitted && !mod.submittedAt) {
         ElementPlus.ElMessage.warning('请填写本批次送样时间');
         return;
       }
       mod.loading = true;
       try {
-        const proj = await resolveImportProject();
+        const proj = page.value === 'labexp' ? {} : await resolveImportProject();
         mod.commitResult = await api(apiPrefix.value + '/import/commit', {
           method: 'POST',
           body: {
@@ -2170,14 +2167,20 @@ const App = {
             <el-col :span="4"><el-card class="stat-card pending"><div class="num">{{ (hubStats.pending_zblims_links||0)+(hubStats.pending_dcslims_links||0) }}</div><div class="lbl">待关联（库内）</div></el-card></el-col>
             <el-col :span="4">
               <el-card class="stat-card dcs-base">
-                <div class="num stat-num-compact">{{ fmtHubNum(dcsDataVolume?.sam_base_num?.total) }}</div>
-                <div class="lbl">bases总和（Tb）<br>均 {{ fmtHubNum(dcsDataVolume?.sam_base_num?.average) }} Tb</div>
+                <div class="num">{{ fmtHubNum(dcsDataVolume?.sam_base_num?.total) }}</div>
+                <div class="lbl">
+                  <span>bases总和（Tb）</span>
+                  <span class="lbl-sub">均 {{ fmtHubNum(dcsDataVolume?.sam_base_num?.average_gb) }} Gb</span>
+                </div>
               </el-card>
             </el-col>
             <el-col :span="4">
               <el-card class="stat-card dcs-read">
-                <div class="num stat-num-compact">{{ fmtHubNum(dcsDataVolume?.sam_read_num?.total) }}</div>
-                <div class="lbl">read总和（Gb）<br>均 {{ fmtHubNum(dcsDataVolume?.sam_read_num?.average) }} Gb</div>
+                <div class="num">{{ fmtHubNum(dcsDataVolume?.sam_read_num?.total) }}</div>
+                <div class="lbl">
+                  <span>read总和（Gb）</span>
+                  <span class="lbl-sub">均 {{ fmtHubNum(dcsDataVolume?.sam_read_num?.average_mb) }} Mb</span>
+                </div>
               </el-card>
             </el-col>
           </el-row>
@@ -2397,6 +2400,29 @@ const App = {
                   <template #default="{row}">
                     <el-button link type="primary" size="small" @click="openProjectEdit(row)">编辑</el-button>
                     <el-button v-if="isRoot" link type="danger" size="small" @click="removeProject(row)">删除</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane v-if="canManageSystem" label="物种纲对照" name="species">
+              <el-space style="margin-bottom:12px" wrap>
+                <el-button size="small" @click="loadSpeciesClass">刷新</el-button>
+                <el-button size="small" type="primary" @click="autoSeedSpeciesClass(false)">从库内物种自动推测</el-button>
+                <el-button size="small" type="warning" @click="autoSeedSpeciesClass(true)">重新推测并覆盖</el-button>
+              </el-space>
+              <el-form inline style="margin-bottom:12px">
+                <el-form-item label="物种名称"><el-input v-model="speciesClassForm.host_species" placeholder="如：Myotis chinensis" style="width:180px" /></el-form-item>
+                <el-form-item label="纲"><el-input v-model="speciesClassForm.taxonomic_class" placeholder="如：哺乳纲" style="width:120px" /></el-form-item>
+                <el-form-item label="备注"><el-input v-model="speciesClassForm.notes" style="width:160px" /></el-form-item>
+                <el-form-item><el-button type="primary" @click="saveSpeciesClass">保存</el-button></el-form-item>
+              </el-form>
+              <el-table :data="speciesClassItems" v-loading="speciesClassLoading" border size="small" max-height="480">
+                <el-table-column prop="host_species" label="物种" min-width="160" />
+                <el-table-column prop="taxonomic_class" label="纲" width="120" />
+                <el-table-column prop="notes" label="备注" min-width="140" show-overflow-tooltip />
+                <el-table-column label="操作" width="80">
+                  <template #default="{row}">
+                    <el-button link type="danger" size="small" @click="deleteSpeciesClass(row)">删除</el-button>
                   </template>
                 </el-table-column>
               </el-table>
@@ -2632,7 +2658,7 @@ const App = {
         </template>
 
         <!-- 导入：上传 + 可编辑预览 + 确认 -->
-        <template v-if="['brms','zblims','dcslims'].includes(page) && uploadOpen">
+        <template v-if="['brms','zblims','dcslims','labexp'].includes(page) && uploadOpen">
           <el-card v-loading="mod.loading" style="margin-bottom:12px">
             <template #header>{{ MODULES[page].title }} — 导入</template>
             <div v-if="importTemplateConfig" class="import-template-bar">
@@ -2670,11 +2696,11 @@ const App = {
               :on-change="onModFileChange" :on-remove="onModFileRemove" :file-list="mod.fileList">
               <div style="padding:16px">选择 Excel 后自动进入预览（可编辑单元格）</div>
             </el-upload>
-            <el-divider>或</el-divider>
-            <el-button @click="mod.manualOpen=true; mod.preview=null">手动添加行到预览表</el-button>
-            <el-checkbox v-model="mod.ignoreErrors" style="margin-left:16px">忽略无法关联 BRMS 的行</el-checkbox>
+            <el-divider v-if="page!=='labexp'">或</el-divider>
+            <el-button v-if="page!=='labexp'" @click="mod.manualOpen=true; mod.preview=null">手动添加行到预览表</el-button>
+            <el-checkbox v-if="page!=='labexp'" v-model="mod.ignoreErrors" style="margin-left:16px">忽略无法关联 BRMS 的行</el-checkbox>
             <el-button style="margin-left:12px" @click="uploadOpen=false; resetImportState()">返回列表</el-button>
-            <div class="import-project-bar">
+            <div v-if="page!=='labexp'" class="import-project-bar">
               <span style="font-weight:600;margin-right:8px">归属项目 <span style="color:#f56c6c">*</span></span>
               <el-select v-model="importProject.project_id" filterable placeholder="选择已有项目" style="width:220px;margin-right:8px" clearable>
                 <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id">
@@ -2684,7 +2710,10 @@ const App = {
               <span style="color:#888;margin:0 8px">或新建</span>
               <el-input v-model="importProject.new_name" placeholder="如：厦大候鸟项目" style="width:200px" clearable />
             </div>
-            <div v-if="!(page==='brms' && brmsPerRowSubmitted)" class="import-project-bar" style="margin-top:12px">
+            <div v-else-if="page==='labexp'" class="import-project-bar" style="margin-top:12px">
+              <span style="color:#888;font-size:12px">实验管理按表格 E 列客户样本名、F 列项目匹配库内数据；无需选择归属项目。</span>
+            </div>
+            <div v-if="page!=='labexp' && !(page==='brms' && brmsPerRowSubmitted)" class="import-project-bar" style="margin-top:12px">
               <span style="font-weight:600;margin-right:8px">送样时间 <span style="color:#f56c6c">*</span></span>
               <el-date-picker v-model="mod.submittedAt" type="date" value-format="YYYY-MM-DD"
                 placeholder="本批次送样日期" style="width:180px" />

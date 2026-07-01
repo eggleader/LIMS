@@ -35,6 +35,10 @@ async def lifespan(app: FastAPI):
         await ensure_default_users(db)
         await ensure_default_grants(db)
         await db.commit()
+        from app.services.species_class_seed import seed_species_class_from_brms
+
+        await seed_species_class_from_brms(db, overwrite=False)
+        await db.commit()
         if settings.auto_seed and await needs_seed(db):
             await seed_from_excel_files(db)
     yield

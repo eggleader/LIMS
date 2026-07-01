@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import filter_stmt_by_projects
+from app.services.species_class_infer import infer_taxonomic_class
 from app.models import BrmsSample, SpeciesClassMapping
 from app.services.hub_stats_counts import apply_brms_stats_scope
 from app.services.submitted_at_util import stats_time_column
@@ -36,7 +37,7 @@ async def aggregate_brms_by_class(
     counter: Counter[str] = Counter()
     for (host,) in host_rows:
         key = str(host or "").strip() or "未知物种"
-        tax_class = class_by_host.get(key) or "未分类"
+        tax_class = class_by_host.get(key) or infer_taxonomic_class(key)
         counter[tax_class] += 1
 
     return [{"name": name, "count": count} for name, count in counter.most_common()]

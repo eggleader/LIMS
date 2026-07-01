@@ -223,7 +223,71 @@ function createAdminState(api, user, projects) {
       await loadAdminUsers();
       await loadAdminAudit();
     }
-    if (canManageSystem.value) await loadAdminDashboard();
+    if (canManageSystem.value) {
+      await loadAdminDashboard();
+      await loadSpeciesClass();
+    }
+  }
+
+  const speciesClassItems = Vue.ref([]);
+  const speciesClassLoading = Vue.ref(false);
+  const speciesClassForm = Vue.reactive({ host_species: '', taxonomic_class: '', notes: '' });
+
+  async function loadSpeciesClass() {
+    speciesClassLoading.value = true;
+    try {
+      const data = await api('/api/species-class');
+      speciesClassItems.value = data.items || [];
+    } catch (e) {
+      ElementPlus.ElMessage.error(e.message);
+    } finally {
+      speciesClassLoading.value = false;
+    }
+  }
+
+  async function saveSpeciesClass() {
+    if (!speciesClassForm.host_species?.trim() || !speciesClassForm.taxonomic_class?.trim()) {
+      ElementPlus.ElMessage.warning('请填写物种名称和纲');
+      return;
+    }
+    try {
+      await api('/api/species-class', {
+        method: 'POST',
+        body: {
+          host_species: speciesClassForm.host_species.trim(),
+          taxonomic_class: speciesClassForm.taxonomic_class.trim(),
+          notes: speciesClassForm.notes || null,
+        },
+      });
+      ElementPlus.ElMessage.success('已保存');
+      speciesClassForm.host_species = '';
+      speciesClassForm.taxonomic_class = '';
+      speciesClassForm.notes = '';
+      await loadSpeciesClass();
+    } catch (e) {
+      ElementPlus.ElMessage.error(e.message);
+    }
+  }
+
+  async function autoSeedSpeciesClass(overwrite = false) {
+    try {
+      const r = await api('/api/species-class/auto-seed?overwrite=' + (overwrite ? 'true' : 'false'), { method: 'POST' });
+      ElementPlus.ElMessage.success(`已补全：新增 ${r.created}，更新 ${r.updated}，跳过 ${r.skipped}`);
+      await loadSpeciesClass();
+    } catch (e) {
+      ElementPlus.ElMessage.error(e.message);
+    }
+  }
+
+  async function deleteSpeciesClass(row) {
+    if (!window.confirm(`删除物种「${row.host_species}」的纲映射？`)) return;
+    try {
+      await api(`/api/species-class/${row.id}`, { method: 'DELETE' });
+      ElementPlus.ElMessage.success('已删除');
+      await loadSpeciesClass();
+    } catch (e) {
+      ElementPlus.ElMessage.error(e.message);
+    }
   }
 
   return {
@@ -249,5 +313,12 @@ function createAdminState(api, user, projects) {
     saveProjectDialog,
     removeProject,
     enterAdmin,
+    speciesClassItems,
+    speciesClassLoading,
+    speciesClassForm,
+    loadSpeciesClass,
+    saveSpeciesClass,
+    autoSeedSpeciesClass,
+    deleteSpeciesClass,
   };
 }
