@@ -1,0 +1,19 @@
+[Unit]
+Description=LIMS 实验室数据平台 (port 8000)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/data/LIMS/backend
+ExecStart=/data/LIMS/backend/scripts/run-server.sh
+Restart=always
+RestartSec=5
+# 异常退出后自动拉起；正常 stop 不重启
+RestartPreventExitStatus=0
+
+StandardOutput=append:/data/LIMS/backend/logs/uvicorn.log
+StandardError=append:/data/LIMS/backend/logs/uvicorn.log
+
+[Install]
+WantedBy=default.target
