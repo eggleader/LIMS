@@ -622,7 +622,7 @@ const App = {
             prop: name,
             label: name,
             minWidth: Math.max(100, String(name).length * 11),
-            fixed: true,
+            fixed: 'left',
           });
         }
         for (const name of cols) {
@@ -1681,6 +1681,7 @@ const App = {
             file_name: mod.preview.file_name,
             meta: {
               ...(mod.preview.meta || {}),
+              columns: mod.preview.columns || mod.preview.meta?.columns,
               submitted_at: submittedAtForApi(mod.submittedAt),
             },
             submitted_at: submittedAtForApi(mod.submittedAt),
@@ -2937,7 +2938,7 @@ const App = {
                   <el-tag v-else type="success" size="small">OK</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column v-for="c in previewColumns" :key="c.prop" :label="c.label" :min-width="c.minWidth" :fixed="c.fixed || false">
+              <el-table-column v-for="c in previewColumns" :key="c.prop" :label="c.label" :min-width="c.minWidth" :fixed="c.fixed || undefined">
                 <template #default="{row}">
                   <el-input v-model="row[c.prop]" size="small" clearable />
                 </template>

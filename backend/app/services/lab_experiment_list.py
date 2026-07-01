@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select
@@ -10,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.api.deps import filter_stmt_by_projects
-from app.models import LabExperimentRecord
+from app.importers.lab_experiment import LabExperimentImporter
+from app.models import ImportLog, LabExperimentRecord
 from app.schemas.record_list import RecordListQuery
 from app.services.record_presenter import serialize_labexp_list
 from app.services.submitted_at_util import stats_time_column
@@ -78,10 +80,29 @@ async def labexp_excel_column_keys(
     allowed_ids: list[str] | None,
     scan_limit: int = 400,
 ) -> list[str]:
+    hidden = frozenset({"客户样本名", "系统校验"})
+    logs = await db.execute(
+        select(ImportLog.error_details)
+        .where(ImportLog.module == "LABEXP")
+        .order_by(ImportLog.created_at.desc())
+        .limit(8)
+    )
+    for details in logs.scalars().all():
+        if isinstance(details, dict) and details.get("columns"):
+            return [c for c in details["columns"] if c and c not in hidden]
+
+    for path in (
+        Path("/data/user/guojindan/LIMS/example/病原实验管理.xlsx"),
+        Path(__file__).resolve().parents[1] / "static/templates/病原实验管理-模板.xlsx",
+    ):
+        if path.exists():
+            cols = LabExperimentImporter().parse(path).columns
+            return [c for c in cols if c and c not in hidden]
+
     from app.services.record_list_service import _ordered_excel_keys
 
     stmt = select(LabExperimentRecord.raw).order_by(LabExperimentRecord.entered_at.desc())
     stmt = filter_stmt_by_projects(stmt, LabExperimentRecord, allowed_ids)
     r = await db.execute(stmt.limit(scan_limit))
     rows = [row[0] for row in r.all()]
-    return _ordered_excel_keys(rows, hidden=frozenset({"客户样本名"}))
+    return _ordered_excel_keys(rows, hidden=hidden)

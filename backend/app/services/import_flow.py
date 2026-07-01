@@ -1029,7 +1029,7 @@ class ImportFlowService:
             "module": "LABEXP",
             "file_name": file_name or path.name,
             "columns": columns,
-            "meta": parsed.meta,
+            "meta": {**(parsed.meta or {}), "columns": columns},
             "rows": out_rows,
             "total_rows": len(parsed.rows),
             "valid_rows": sum(1 for r in out_rows if not r.get("_errors")),
@@ -1064,6 +1064,7 @@ class ImportFlowService:
             total_rows=len(rows),
             success_rows=0,
             failed_rows=0,
+            error_details={"columns": (meta or {}).get("columns") or []},
         )
         db.add(log)
         await db.flush()
