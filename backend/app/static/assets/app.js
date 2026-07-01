@@ -883,12 +883,13 @@ const App = {
     }
 
     function bindProportionModuleLegend(chart) {
-      if (!chart || chart.__moduleLegendBound) return;
-      chart.__moduleLegendBound = true;
+      if (!chart) return;
+      chart.off('legendselectchanged');
       chart.on('legendselectchanged', (ev) => {
         proportionModuleLegend = { ...ev.selected };
         const next = buildProjectPieData(analytics.value?.by_project, proportionModuleLegend);
         chart.setOption({
+          legend: { selected: { ...proportionModuleLegend } },
           series: [{ id: 'projectPie', data: next.length ? next : projectPiePlaceholder() }],
         });
       });
@@ -1009,13 +1010,47 @@ const App = {
             bottom: 4,
             selected: { ...proportionModuleLegend },
           },
+          grid: { left: 0, right: 0, top: 0, bottom: 40, height: 0 },
+          xAxis: { show: false, type: 'category', data: [''] },
+          yAxis: { show: false, type: 'value' },
           series: [
-            { name: 'BRMS', type: 'bar', data: [], itemStyle: { color: colors.brms }, silent: true, tooltip: { show: false } },
-            { name: 'ZBLIMS', type: 'bar', data: [], itemStyle: { color: colors.zblims }, silent: true, tooltip: { show: false } },
-            { name: 'DCSLIMS', type: 'bar', data: [], itemStyle: { color: colors.dcslims }, silent: true, tooltip: { show: false } },
+            {
+              name: 'BRMS',
+              type: 'bar',
+              stack: 'module',
+              data: [0],
+              itemStyle: { color: colors.brms },
+              barWidth: 0,
+              silent: true,
+              tooltip: { show: false },
+              emphasis: { disabled: true },
+            },
+            {
+              name: 'ZBLIMS',
+              type: 'bar',
+              stack: 'module',
+              data: [0],
+              itemStyle: { color: colors.zblims },
+              barWidth: 0,
+              silent: true,
+              tooltip: { show: false },
+              emphasis: { disabled: true },
+            },
+            {
+              name: 'DCSLIMS',
+              type: 'bar',
+              stack: 'module',
+              data: [0],
+              itemStyle: { color: colors.dcslims },
+              barWidth: 0,
+              silent: true,
+              tooltip: { show: false },
+              emphasis: { disabled: true },
+            },
             {
               id: 'projectPie',
               type: 'pie',
+              z: 10,
               radius: ['36%', '58%'],
               center: ['50%', '52%'],
               data: pieData.length ? pieData : projectPiePlaceholder(),
