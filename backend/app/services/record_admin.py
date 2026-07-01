@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import BrmsSample, DcslimsSequencingRun, ZblimsExtraction
+from app.models import BrmsSample, DcslimsSequencingRun, LabExperimentRecord, ZblimsExtraction
 from app.schemas.record_admin import BrmsRecordUpdate, DcslimsRecordUpdate, ZblimsRecordUpdate
 from app.services.module_services import BrmsService
 from app.services.dcs_record_sync import sync_dcs_raw_delivery_status
@@ -217,6 +217,22 @@ async def delete_dcslims(db: AsyncSession, record_id: str, actor_id: str | None 
     await db.delete(run)
 
 
+async def delete_labexp(db: AsyncSession, record_id: str, actor_id: str | None = None) -> None:
+    rec = await db.get(LabExperimentRecord, record_id)
+    if not rec:
+        raise HTTPException(404, "记录不存在")
+    await log_record_change(
+        db,
+        module="LABEXP",
+        record_id=rec.id,
+        sample_name=rec.customer_sample_name,
+        user_id=actor_id,
+        action="delete",
+        summary="删除实验管理记录",
+    )
+    await db.delete(rec)
+
+
 def _batch_result(updated_or_deleted: int, errors: list[dict]) -> dict:
     return {
         "success": updated_or_deleted,
@@ -252,6 +268,17 @@ async def batch_delete_dcslims(db: AsyncSession, ids: list[str], actor_id: str |
     for rid in ids:
         try:
             await delete_dcslims(db, rid, actor_id)
+            ok += 1
+        except HTTPException as exc:
+            errors.append({"id": rid, "message": str(exc.detail)})
+    return _batch_result(ok, errors)
+
+
+async def batch_delete_labexp(db: AsyncSession, ids: list[str], actor_id: str | None = None) -> dict:
+    ok, errors = 0, []
+    for rid in ids:
+        try:
+            await delete_labexp(db, rid, actor_id)
             ok += 1
         except HTTPException as exc:
             errors.append({"id": rid, "message": str(exc.detail)})

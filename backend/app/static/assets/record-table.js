@@ -31,6 +31,7 @@ window.RecordTable = (function () {
     if (prop === 'sample_name' || prop === 'customer_sample_name') return true;
     if (module === 'brms' && prop === 'excel:客户样本名称') return true;
     if (module === 'zblims' && prop === 'excel:客户样本名称') return true;
+    if (module === 'labexp' && prop === 'excel:客户样本名') return true;
     if (module === 'dcslims' && (prop === 'excel:样品名称' || prop === 'excel:样品名称 ')) return true;
     return false;
   }
@@ -144,6 +145,38 @@ window.RecordTable = (function () {
     return [...lead, ...excel, ...sysAfter, ...TAIL_META];
   }
 
+  const SKIP_LABEXP_EXCEL = new Set(['客户样本名']);
+
+  const LABEXP_SYS_AFTER_EXCEL = [
+    { prop: 'experiment_type', label: '实验内容', width: 90 },
+    { prop: 'lab_code', label: '编号', width: 110 },
+    { prop: 'lab_sample_name', label: '样本名', width: 110 },
+    { prop: 'storage_location', label: '位置', width: 90 },
+    { prop: 'topic', label: '课题', minWidth: 120, showOverflowTooltip: true },
+    { prop: 'pool_type', label: '混样/单样', width: 90 },
+    { prop: 'sample_source', label: '样本来源', width: 90 },
+    { prop: 'sample_type', label: '样品类型', width: 90 },
+    { prop: 'library_date', label: '建库日期', width: 100 },
+    { prop: 'sequencing_mode', label: '测序', width: 90 },
+    { prop: 'task_order', label: '单号', width: 110 },
+    { prop: 'target_data_gb', label: '目标数据量', width: 100 },
+    { prop: 'notes', label: '备注', minWidth: 120, showOverflowTooltip: true },
+  ];
+
+  function buildLabexpColumns(items, excelKeys) {
+    const keys = resolveExcelKeys(items, excelKeys, SKIP_LABEXP_EXCEL);
+    const lead = [
+      { prop: 'customer_sample_name', label: '客户样本名', minWidth: 130, fixed: true },
+    ];
+    const excel = excelCols(keys);
+    const sysAfter = sysColsAfterExcel(
+      keys,
+      LABEXP_SYS_AFTER_EXCEL,
+      new Set(['customer_sample_name', 'project_name']),
+    );
+    return [...lead, ...excel, ...sysAfter, ...TAIL_META];
+  }
+
   function buildDcslimsColumns(items, excelKeys) {
     const keys = resolveExcelKeys(items, excelKeys, SKIP_DCS_EXCEL);
     const lead = [
@@ -177,6 +210,7 @@ window.RecordTable = (function () {
     if (module === 'brms') return buildBrmsColumns(items, excelKeys);
     if (module === 'zblims') return buildZblimsColumns(items, excelKeys);
     if (module === 'dcslims') return buildDcslimsColumns(items, excelKeys);
+    if (module === 'labexp') return buildLabexpColumns(items, excelKeys);
     return [];
   }
 

@@ -6,16 +6,18 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api._excel_helper import to_excel_read_response
-from app.api.deps import get_allowed_project_ids
+from app.api.deps import ensure_records_permission, get_allowed_project_ids
 from app.auth import get_current_user
 from app.db import get_db
 from app.models import User
 from app.schemas.excel_read_schemas import ExcelReadResponse
 from app.schemas.module_import import ImportCommitRequest, ImportCommitResponse, ImportPreviewResponse
+from app.schemas.record_admin import BatchIdsRequest
 from app.schemas.record_list import RecordListQuery
 from app.services.import_flow import ImportFlowService
-from app.services.lab_experiment_list import list_labexp
+from app.services.lab_experiment_list import labexp_excel_column_keys, list_labexp
 from app.services.lab_experiment_service import LabExperimentService
+from app.services.record_admin import batch_delete_labexp, delete_labexp
 from app.utils.upload import save_upload
 
 router = APIRouter(prefix="/api/labexp", tags=["LABEXP"])
@@ -45,6 +47,39 @@ async def list_records(
         sort_order=sort_order if sort_order in ("asc", "desc") else "desc",
     )
     return await list_labexp(db, allowed_ids, query)
+
+
+@router.get("/records/excel-columns")
+async def records_excel_columns(
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+    allowed_ids: list[str] | None = Depends(get_allowed_project_ids),
+):
+    return {"columns": await labexp_excel_column_keys(db, allowed_ids)}
+
+
+@router.post("/records/batch-delete")
+async def batch_remove(
+    body: BatchIdsRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await ensure_records_permission(db, user, "labexp", body.ids, "delete")
+    result = await batch_delete_labexp(db, body.ids, user.id)
+    await db.commit()
+    return result
+
+
+@router.delete("/records/{record_id}")
+async def remove_record(
+    record_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await ensure_records_permission(db, user, "labexp", [record_id], "delete")
+    await delete_labexp(db, record_id, user.id)
+    await db.commit()
+    return {"ok": True, "id": record_id}
 
 
 @router.post("/excel/read", response_model=ExcelReadResponse)

@@ -71,3 +71,17 @@ async def list_labexp(
     r = await db.execute(stmt.offset(offset).limit(query.page_size))
     items = await serialize_labexp_list(db, list(r.scalars().unique().all()))
     return {"total": total, "page": query.page, "page_size": query.page_size, "items": items}
+
+
+async def labexp_excel_column_keys(
+    db: AsyncSession,
+    allowed_ids: list[str] | None,
+    scan_limit: int = 400,
+) -> list[str]:
+    from app.services.record_list_service import _ordered_excel_keys
+
+    stmt = select(LabExperimentRecord.raw).order_by(LabExperimentRecord.entered_at.desc())
+    stmt = filter_stmt_by_projects(stmt, LabExperimentRecord, allowed_ids)
+    r = await db.execute(stmt.limit(scan_limit))
+    rows = [row[0] for row in r.all()]
+    return _ordered_excel_keys(rows, hidden=frozenset({"客户样本名"}))

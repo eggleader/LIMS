@@ -308,6 +308,7 @@ async def serialize_labexp_list(db: AsyncSession, rows: list) -> list[dict[str, 
             continue
         proj = x.project
         up = uploaders.get(x.import_log_id or "", {})
+        excel = _excel_fields(x.raw)
         items.append(
             {
                 "id": x.id,
@@ -325,6 +326,7 @@ async def serialize_labexp_list(db: AsyncSession, rows: list) -> list[dict[str, 
                 "task_order": x.task_order,
                 "target_data_gb": x.target_data_gb,
                 "notes": x.notes,
+                "excel_fields": excel,
                 **_meta_block(
                     entry_mode=up.get("entry_mode") or "批量上传",
                     uploaded_by_name=up.get("uploaded_by_name"),

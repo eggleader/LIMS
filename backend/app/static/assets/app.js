@@ -233,6 +233,23 @@ const ADMIN_EDIT_FIELDS = {
     { key: 'link_status', label: '关联', type: 'select', options: [{ v: 'linked', l: 'linked' }, { v: 'pending', l: 'pending' }] },
     { key: 'project_id', label: '归属项目', type: 'project' },
   ],
+  labexp: [
+    { key: 'customer_sample_name', label: '客户样本名' },
+    { key: 'experiment_type', label: '实验内容' },
+    { key: 'lab_code', label: '编号' },
+    { key: 'storage_location', label: '位置' },
+    { key: 'lab_sample_name', label: '样本名' },
+    { key: 'topic', label: '课题' },
+    { key: 'pool_type', label: '混样/单样' },
+    { key: 'sample_source', label: '样本来源' },
+    { key: 'sample_type', label: '样品类型' },
+    { key: 'library_date', label: '建库日期' },
+    { key: 'sequencing_mode', label: '测序' },
+    { key: 'task_order', label: '单号' },
+    { key: 'target_data_gb', label: '目标数据量' },
+    { key: 'notes', label: '备注', type: 'textarea' },
+    { key: 'project_id', label: '归属项目', type: 'project' },
+  ],
 };
 
 /** 表格内联可编辑列（管理员） */
@@ -374,9 +391,10 @@ const App = {
       sortOrder: 'desc',
       filters: {},
     });
-    const moduleExcelKeys = ref({ brms: [], zblims: [], dcslims: [] });
+    const moduleExcelKeys = ref({ brms: [], zblims: [], dcslims: [], labexp: [] });
     const facetCache = reactive({});
     const editDialog = reactive({ open: false, module: '', recordId: '', form: {}, saving: false });
+    const recordDetail = reactive({ open: false, module: '', row: null });
     const batchDialog = reactive({ open: false, module: '', rows: [], saving: false });
     const selectedRecords = ref([]);
     const recordsTableRef = ref(null);
@@ -1922,6 +1940,34 @@ const App = {
       recordsTableRef.value?.clearSelection?.();
     }
 
+    function openRecordDetail(row, moduleKey) {
+      recordDetail.module = moduleKey || page.value;
+      recordDetail.row = row;
+      recordDetail.open = true;
+    }
+
+    function recordDetailFields(row) {
+      if (!row) return [];
+      const seen = new Set();
+      const out = [];
+      const push = (label, value) => {
+        const text = value == null || value === '' ? '' : String(value).trim();
+        if (!text) return;
+        const key = `${label}\0${text}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push({ label, value: text });
+      };
+      for (const [k, v] of Object.entries(row.excel_fields || {})) push(k, v);
+      push('归属项目', row.project_name);
+      push('送样时间', row.submitted_at ? String(row.submitted_at).slice(0, 10) : '');
+      push('录入时间', row.entered_at);
+      push('来源', row.entry_mode);
+      push('上传人员', row.uploaded_by_name);
+      push('最近修改', row.updated_at);
+      return out;
+    }
+
     function openEditRecord(row, moduleKey) {
       const m = moduleKey || page.value;
       editDialog.module = m;
@@ -2124,6 +2170,7 @@ const App = {
       disposeCharts, refreshHubDashboard,
       isAdmin, editDialog, adminEditFields, batchDialog, batchEditFields, batchNameKey,
       selectedRecords, selectedCount, recordsTableRef, adminInlineEdit, inlineEditProps,
+      openRecordDetail, recordDetail, recordDetailFields,
       openEditRecord, saveEditRecord, deleteRecord, batchDeleteRecords, openBatchEditDialog,
       applyBatchEdit, saveInlineRows, onRecordSelectionChange, clearRecordSelection, isInlineCol,
       adminConfirm, ensureAdmin, apiDeleteRecords, refreshAfterAdminChange,
@@ -2633,8 +2680,9 @@ const App = {
                   <span v-else>{{ cellFmt(c, row) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column v-if="hasAnyEdit" label="操作" width="120" fixed="right">
+              <el-table-column label="操作" :width="hasAnyEdit ? 150 : 72" fixed="right">
                 <template #default="{row}">
+                  <el-button link type="primary" size="small" @click.stop="openRecordDetail(row)">查看</el-button>
                   <el-button v-if="canEditRecord(row)" link type="primary" size="small" @click.stop="openEditRecord(row)">编辑</el-button>
                   <el-button v-if="canDeleteRecord(row)" link type="danger" size="small" @click.stop="deleteRecord(row)">删除</el-button>
                 </template>
@@ -2958,6 +3006,23 @@ const App = {
         </el-dialog>
 
         <!-- 管理员编辑记录 -->
+        <el-dialog v-model="recordDetail.open" :title="(MODULES[recordDetail.module]?.title || '记录') + ' — 详细信息'" width="720px" @closed="recordDetail.row=null">
+          <template v-if="recordDetail.row">
+            <p style="margin:0 0 12px;color:#475569">
+              <strong>{{ recordDetail.row.customer_sample_name || recordDetail.row.sample_name || '—' }}</strong>
+              <el-tag v-if="recordDetail.row.project_name" size="small" style="margin-left:8px"
+                :color="recordDetail.row.project_color" effect="plain">{{ recordDetail.row.project_name }}</el-tag>
+            </p>
+            <el-descriptions :column="2" border size="small">
+              <el-descriptions-item v-for="f in recordDetailFields(recordDetail.row)" :key="f.label + f.value"
+                :label="f.label" :span="f.value.length > 40 ? 2 : 1">{{ f.value }}</el-descriptions-item>
+            </el-descriptions>
+            <div style="margin-top:12px">
+              <el-button type="primary" link @click="openHubLookup(recordDetail.row.customer_sample_name || recordDetail.row.sample_name)">在样本枢纽查看全流程</el-button>
+            </div>
+          </template>
+        </el-dialog>
+
         <el-dialog v-model="editDialog.open" title="编辑记录（管理员）" width="560px" @closed="editDialog.form={}">
           <el-form label-width="120px" v-if="editDialog.open">
             <el-form-item v-for="f in adminEditFields" :key="f.key" :label="f.label">
