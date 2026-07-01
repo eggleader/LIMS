@@ -9,7 +9,15 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from app.models import BrmsSample, DcslimsSequencingRun, ImportLog, Project, User, ZblimsExtraction
+from app.models import (
+    BrmsSample,
+    DcslimsSequencingRun,
+    ImportLog,
+    LabExperimentRecord,
+    Project,
+    User,
+    ZblimsExtraction,
+)
 from app.services.admin_service import log_audit
 from app.services.permission_service import can_revoke_any_import_log
 
@@ -57,6 +65,11 @@ async def revoke_import_log(db: AsyncSession, log_id: str, user: User) -> dict:
     elif module == "DCSLIMS":
         dr = await db.execute(
             delete(DcslimsSequencingRun).where(DcslimsSequencingRun.import_log_id == log_id)
+        )
+        deleted = dr.rowcount or 0
+    elif module == "LABEXP":
+        dr = await db.execute(
+            delete(LabExperimentRecord).where(LabExperimentRecord.import_log_id == log_id)
         )
         deleted = dr.rowcount or 0
     else:
