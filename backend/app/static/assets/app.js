@@ -706,6 +706,7 @@ const App = {
 
     const importPreviewDisplayRows = computed(() => {
       const rows = mod.preview?.rows || [];
+      if (page.value === 'labexp') return rows;
       if (importPreviewTab.value === 'new') {
         return rows.filter((r) => (r._dup_status || 'new') === 'new');
       }
@@ -1424,7 +1425,7 @@ const App = {
         if (mod.preview.truncated && actionable > (mod.preview.display_row_count || 0)) {
           tip += `；下表最多展示 ${mod.preview.preview_ui_limit || 500} 行，提交时将合并全部待处理行`;
         }
-        importPreviewTab.value = (dup.new ?? 0) > 0 ? 'new' : 'conflict';
+        importPreviewTab.value = (dup.conflict ?? 0) > 0 && (dup.new ?? 0) === 0 ? 'conflict' : 'new';
         ElementPlus.ElMessage.success(tip);
       } catch (e) {
         ElementPlus.ElMessage.error(e.message);
@@ -2775,6 +2776,9 @@ const App = {
           <el-card v-if="mod.preview" header="导入预览（确认前可修改）" style="margin-bottom:12px">
             <el-alert :closable="false" type="info" style="margin-bottom:12px"
               :title="'文件: ' + (mod.preview.file_name||'—') + ' · 共 ' + mod.preview.total_rows + ' 行 · 待处理 ' + (mod.preview.actionable_row_count||mod.preview.rows.length) + ' 行 · 本次将录入 ' + selectedPreviewCount + ' 行'"
+            />
+            <el-alert v-if="page==='labexp' && mod.preview.skipped_not_in_brms" :closable="false" type="warning" style="margin-bottom:12px"
+              :title="'有 ' + mod.preview.skipped_not_in_brms + ' 行客户样本名不在 BRMS 或项目不匹配，已在下表标红，默认不导入'"
             />
             <el-alert v-if="mod.preview.skipped_identical_preview" :closable="false" type="info" style="margin-bottom:12px"
               :title="'已自动跳过 ' + mod.preview.skipped_identical_preview + ' 行与库内完全相同的记录（不在下表展示）'"

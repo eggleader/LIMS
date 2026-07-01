@@ -18,6 +18,11 @@ class ImportPreviewResponse(BaseModel):
     preview_id: str | None = None
     truncated: bool = False
     preview_ui_limit: int | None = None
+    actionable_row_count: int | None = None
+    display_row_count: int | None = None
+    skipped_identical_preview: int | None = None
+    skipped_not_in_brms: int | None = None
+    display_scope: str | None = None
 
 
 class ImportCommitRequest(BaseModel):

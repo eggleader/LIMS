@@ -1008,6 +1008,14 @@ class ImportFlowService:
             fields, errors = await svc.validate_row(db, row, brms_map, proj_map)
             if not fields:
                 skipped += 1
+                out_rows.append(
+                    {
+                        "_row_id": str(uuid.uuid4()),
+                        "_selected": False,
+                        "_errors": errors or ["不在 BRMS 库内，已跳过"],
+                        **row,
+                    }
+                )
                 continue
             out_rows.append(
                 {
@@ -1023,7 +1031,7 @@ class ImportFlowService:
             "columns": columns,
             "meta": parsed.meta,
             "rows": out_rows,
-            "total_rows": len(out_rows),
+            "total_rows": len(parsed.rows),
             "valid_rows": sum(1 for r in out_rows if not r.get("_errors")),
             "skipped_not_in_brms": skipped,
         }
