@@ -966,17 +966,38 @@ const App = {
       }
       if (proportionChartRef.value) {
         proportionChart = initChart(proportionChart, proportionChartRef, forceReinit);
+        const share = a.module_share_timeline || [];
+        const timeline = a.timeline || [];
         proportionChart?.setOption({
           title: { ...chartTitle, text: `三模块数据占比（${a.range_label || '全部年份'}）` },
-          tooltip: { trigger: 'axis' },
+          tooltip: {
+            trigger: 'axis',
+            formatter(params) {
+              const items = Array.isArray(params) ? params : [params];
+              const idx = items[0]?.dataIndex ?? 0;
+              const raw = timeline[idx] || {};
+              const lines = [`${items[0]?.axisValue ?? ''}`];
+              items.forEach((p) => {
+                const cnt = raw[p.seriesName?.toLowerCase()] ?? '—';
+                lines.push(`${p.marker}${p.seriesName}: ${p.value}%（${cnt} 条）`);
+              });
+              const total = raw.brms + raw.zblims + raw.dcslims;
+              if (total) lines.push(`合计 ${total} 条`);
+              return lines.join('<br/>');
+            },
+          },
           legend: { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], bottom: 4 },
           grid: { left: 48, right: 20, top: 44, bottom: 52 },
-          xAxis: { type: 'category', data: (a.timeline || []).map((t) => t.label) },
-          yAxis: { type: 'value', minInterval: 1 },
+          xAxis: { type: 'category', data: share.map((t) => t.label) },
+          yAxis: {
+            type: 'value',
+            max: 100,
+            axisLabel: { formatter: '{value}%' },
+          },
           series: [
-            { name: 'BRMS', type: 'bar', stack: 'total', data: (a.timeline || []).map((t) => t.brms), itemStyle: { color: colors.brms } },
-            { name: 'ZBLIMS', type: 'bar', stack: 'total', data: (a.timeline || []).map((t) => t.zblims), itemStyle: { color: colors.zblims } },
-            { name: 'DCSLIMS', type: 'bar', stack: 'total', data: (a.timeline || []).map((t) => t.dcslims), itemStyle: { color: colors.dcslims } },
+            { name: 'BRMS', type: 'bar', stack: 'pct', data: share.map((t) => t.brms_pct ?? 0), itemStyle: { color: colors.brms } },
+            { name: 'ZBLIMS', type: 'bar', stack: 'pct', data: share.map((t) => t.zblims_pct ?? 0), itemStyle: { color: colors.zblims } },
+            { name: 'DCSLIMS', type: 'bar', stack: 'pct', data: share.map((t) => t.dcslims_pct ?? 0), itemStyle: { color: colors.dcslims } },
           ],
         });
         proportionChart?.resize();
