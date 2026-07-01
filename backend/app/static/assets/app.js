@@ -340,6 +340,7 @@ const App = {
     const seqChartRef = ref(null);
     let barChart = null;
     let proportionChart = null;
+    let proportionModuleLegend = { BRMS: true, ZBLIMS: true, DCSLIMS: true };
     let classChart = null;
     let provinceChart = null;
     let kindChart = null;
@@ -861,6 +862,36 @@ const App = {
     function disposeCharts() {
       [barChart, proportionChart, classChart, provinceChart, kindChart, seqChart].forEach((c) => c?.dispose());
       barChart = proportionChart = classChart = provinceChart = kindChart = seqChart = null;
+      proportionModuleLegend = { BRMS: true, ZBLIMS: true, DCSLIMS: true };
+    }
+
+    function buildProjectPieData(byProject, selected) {
+      const keyMap = { BRMS: 'brms', ZBLIMS: 'zblims', DCSLIMS: 'dcslims' };
+      return (byProject || [])
+        .map((p) => {
+          let value = 0;
+          Object.entries(selected).forEach(([mod, on]) => {
+            if (on) value += p[keyMap[mod]] || 0;
+          });
+          return { name: p.project_name, value, itemStyle: { color: p.color } };
+        })
+        .filter((d) => d.value > 0);
+    }
+
+    function projectPiePlaceholder() {
+      return [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' }, label: { formatter: '暂无' } }];
+    }
+
+    function bindProportionModuleLegend(chart) {
+      if (!chart || chart.__moduleLegendBound) return;
+      chart.__moduleLegendBound = true;
+      chart.on('legendselectchanged', (ev) => {
+        proportionModuleLegend = { ...ev.selected };
+        const next = buildProjectPieData(analytics.value?.by_project, proportionModuleLegend);
+        chart.setOption({
+          series: [{ id: 'projectPie', data: next.length ? next : projectPiePlaceholder() }],
+        });
+      });
     }
 
     function chartDomReady() {
@@ -965,23 +996,34 @@ const App = {
         barChart?.resize();
       }
       if (proportionChartRef.value) {
+        if (forceReinit) {
+          proportionModuleLegend = { BRMS: true, ZBLIMS: true, DCSLIMS: true };
+        }
         proportionChart = initChart(proportionChart, proportionChartRef, forceReinit);
-        const pieData = (a.by_project || []).map((p) => ({
-          name: p.project_name,
-          value: p.total,
-          itemStyle: { color: p.color },
-        }));
+        const pieData = buildProjectPieData(a.by_project, proportionModuleLegend);
         proportionChart?.setOption({
           title: { ...chartTitle, text: '按项目数据占比' },
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
-          series: [{
-            type: 'pie',
-            radius: ['36%', '62%'],
-            center: ['50%', '54%'],
-            data: pieData.length ? pieData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{d}%' },
-          }],
+          legend: {
+            data: ['BRMS', 'ZBLIMS', 'DCSLIMS'],
+            bottom: 4,
+            selected: { ...proportionModuleLegend },
+          },
+          series: [
+            { name: 'BRMS', type: 'bar', data: [], itemStyle: { color: colors.brms }, silent: true, tooltip: { show: false } },
+            { name: 'ZBLIMS', type: 'bar', data: [], itemStyle: { color: colors.zblims }, silent: true, tooltip: { show: false } },
+            { name: 'DCSLIMS', type: 'bar', data: [], itemStyle: { color: colors.dcslims }, silent: true, tooltip: { show: false } },
+            {
+              id: 'projectPie',
+              type: 'pie',
+              radius: ['36%', '58%'],
+              center: ['50%', '52%'],
+              data: pieData.length ? pieData : projectPiePlaceholder(),
+              label: { formatter: '{b}\n{d}%' },
+            },
+          ],
         });
+        bindProportionModuleLegend(proportionChart);
         proportionChart?.resize();
       }
       const classData = (a.by_class || []).map((h) => ({ name: h.name, value: h.count }));
