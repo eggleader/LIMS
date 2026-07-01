@@ -20,7 +20,7 @@ const IMPORT_TEMPLATES = {
       {
         label: '混样登记模板',
         file: '混样登记-模板.xlsx',
-        hint: '登记混样池 ID 与组成样本；不计入 BRMS 统计',
+        hint: '每行一个原始样本；同一混样池 ID 占多行',
       },
     ],
     uploadTips: [
@@ -330,7 +330,6 @@ const App = {
       project_id: null,
       year: HUB_YEAR_ALL,
     });
-    const hubProportionModule = ref('share');
     const analytics = ref(null);
     const importProject = reactive({ project_id: null, project_name: '', new_name: '' });
     const barChartRef = ref(null);
@@ -967,33 +966,18 @@ const App = {
       }
       if (proportionChartRef.value) {
         proportionChart = initChart(proportionChart, proportionChartRef, forceReinit);
-        const mod = hubProportionModule.value;
-        const timeline = a.timeline || [];
-        const labels = timeline.map((t) => t.label);
-        const modNames = { brms: 'BRMS', zblims: 'ZBLIMS', dcslims: 'DCSLIMS' };
-        const titleText = mod === 'share'
-          ? `三模块数据占比（${a.range_label || '全部年份'}）`
-          : `${modNames[mod] || mod} 数据占比（${a.range_label || '全部年份'}）`;
-        const series = mod === 'share'
-          ? [
-              { name: 'BRMS', type: 'bar', stack: 'total', data: timeline.map((t) => t.brms), itemStyle: { color: colors.brms } },
-              { name: 'ZBLIMS', type: 'bar', stack: 'total', data: timeline.map((t) => t.zblims), itemStyle: { color: colors.zblims } },
-              { name: 'DCSLIMS', type: 'bar', stack: 'total', data: timeline.map((t) => t.dcslims), itemStyle: { color: colors.dcslims } },
-            ]
-          : [{
-              name: modNames[mod] || mod,
-              type: 'bar',
-              data: timeline.map((t) => t[mod] ?? 0),
-              itemStyle: { color: colors[mod] || '#909399' },
-            }];
         proportionChart?.setOption({
-          title: { ...chartTitle, text: titleText },
+          title: { ...chartTitle, text: `三模块数据占比（${a.range_label || '全部年份'}）` },
           tooltip: { trigger: 'axis' },
-          legend: mod === 'share' ? { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], bottom: 4 } : { show: false },
+          legend: { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], bottom: 4 },
           grid: { left: 48, right: 20, top: 44, bottom: 52 },
-          xAxis: { type: 'category', data: labels },
+          xAxis: { type: 'category', data: (a.timeline || []).map((t) => t.label) },
           yAxis: { type: 'value', minInterval: 1 },
-          series,
+          series: [
+            { name: 'BRMS', type: 'bar', stack: 'total', data: (a.timeline || []).map((t) => t.brms), itemStyle: { color: colors.brms } },
+            { name: 'ZBLIMS', type: 'bar', stack: 'total', data: (a.timeline || []).map((t) => t.zblims), itemStyle: { color: colors.zblims } },
+            { name: 'DCSLIMS', type: 'bar', stack: 'total', data: (a.timeline || []).map((t) => t.dcslims), itemStyle: { color: colors.dcslims } },
+          ],
         });
         proportionChart?.resize();
       }
@@ -1092,10 +1076,6 @@ const App = {
         seqChart?.resize();
       }
     }
-
-    watch(hubProportionModule, () => {
-      if (page.value === 'hub' && analytics.value) renderCharts(true);
-    });
 
     watch(
       () => [hubFilter.project_id, hubFilter.period, hubFilter.year, hubFilter.month],
@@ -2035,7 +2015,7 @@ const App = {
       changePwdDialog, openChangePassword, submitChangePassword,
       page, goModule, jumpToModule, MODULES, pageTitle, RECORD_COLS,
       importTemplateConfig, templateDownloadHref, IMPORT_TEMPLATES,
-      hubStats, hubStatsMeta, hubDashboardLoading, hubFilter, modFilter, hubProportionModule,
+      hubStats, hubStatsMeta, hubDashboardLoading, hubFilter, modFilter,
       HUB_YEAR_ALL, hubFilterAllYears, hubAnalyticsRangeLabel, onModFilterChange, resetModFilter,
       dcsDataVolume, fmtHubNum,
       analytics, analyticsYearHint, projects, importProject, loadProjects, createProject,
@@ -2186,19 +2166,7 @@ const App = {
           </el-row>
           <el-row :gutter="12" class="hub-charts-grid">
             <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="barChartRef" class="chart-box"></div></el-card></el-col>
-            <el-col :span="8">
-              <el-card class="hub-chart-card" shadow="hover">
-                <div class="chart-toolbar">
-                  <el-radio-group v-model="hubProportionModule" size="small">
-                    <el-radio-button value="share">三模块占比</el-radio-button>
-                    <el-radio-button value="brms">BRMS</el-radio-button>
-                    <el-radio-button value="zblims">ZBLIMS</el-radio-button>
-                    <el-radio-button value="dcslims">DCSLIMS</el-radio-button>
-                  </el-radio-group>
-                </div>
-                <div ref="proportionChartRef" class="chart-box"></div>
-              </el-card>
-            </el-col>
+            <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="proportionChartRef" class="chart-box"></div></el-card></el-col>
             <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="kindChartRef" class="chart-box"></div></el-card></el-col>
           </el-row>
           <el-row :gutter="12" class="hub-charts-grid">
