@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
 from app.db import get_db
-from app.models import BrmsSample, DcslimsSequencingRun, User, ZblimsExtraction
+from app.models import BrmsSample, DcslimsSequencingRun, LabExperimentRecord, User, ZblimsExtraction
 from app.services.permission_service import (
     can_access_project,
     is_global_data_admin,
@@ -21,6 +21,7 @@ MODULE_MODEL = {
     "brms": BrmsSample,
     "zblims": ZblimsExtraction,
     "dcslims": DcslimsSequencingRun,
+    "labexp": LabExperimentRecord,
 }
 
 

@@ -19,6 +19,8 @@ class BrmsRecordUpdate(BaseModel):
     rin: float | None = None
     status: str | None = None
     project_id: str | None = None
+    is_mixed_pool: bool | None = None
+    exclude_from_stats: bool | None = None
 
 
 class ZblimsRecordUpdate(BaseModel):

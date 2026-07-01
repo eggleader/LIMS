@@ -2,6 +2,7 @@ const { createApp, ref, reactive, computed, onMounted, watch, nextTick } = Vue;
 
 const MODULES = {
   hub: { title: '全球病原数据库样本管理系统', color: '#5e5ce6' },
+  labexp: { title: '实验管理', color: '#9333ea', desc: '病原样本实验流程记录；客户样本名须已在 BRMS，项目名须与归属项目一致' },
   brms: { title: 'BRMS 样本登记', color: '#1a5fb4', desc: '华大送样表（核酸/非核酸），样本名称唯一；支持手动录入与批量导入后编辑确认' },
   zblims: { title: 'ZBLIMS 提取质检', color: '#e6a23c', desc: 'SPRT 提取表，按客户样本名称关联 BRMS' },
   dcslims: { title: 'DCSLIMS 测序交付', color: '#67c23a', desc: '测序数据表，含加测状态/加测样品编号；同一样品可多条测序记录' },
@@ -72,6 +73,26 @@ const IMPORT_TEMPLATES = {
       { name: '文库号 / Barcode / 加测状态 / 任务单号 / Q30 等', required: false, note: '模版保留华大导出全部列' },
     ],
   },
+  labexp: {
+    downloads: [
+      {
+        label: '实验管理模板',
+        file: '病原实验管理-模板.xlsx',
+        hint: '病原样本实验表格；仅导入 BRMS 已有样本',
+      },
+    ],
+    uploadTips: [
+      '工作表「病原样本实验表格」；第 1 行为表头。',
+      'E 列「客户样本名」须与 BRMS 样本名称完全一致。',
+      'F 列「项目」须与系统归属项目名称一致。',
+      '不在 BRMS 中的行会自动跳过，不入库。',
+    ],
+    fields: [
+      { name: '客户样本名（E列）', required: true, note: '须已在 BRMS 登记' },
+      { name: '项目（F列）', required: true, note: '须与系统归属项目名一致' },
+      { name: '编号 / 样本名 / 课题 / 混样单样 等', required: false, note: '按模板填写，完整列存入系统' },
+    ],
+  },
 };
 
 function templateDownloadHref(file) {
@@ -131,6 +152,24 @@ const RECORD_COLS = {
     { prop: 'link_status', label: '关联', width: 80 },
     { prop: 'run_uid', label: '唯一键', minWidth: 120, showOverflowTooltip: true },
   ],
+  labexp: [
+    { prop: 'customer_sample_name', label: '客户样本名', minWidth: 130, fixed: true },
+    { prop: 'lab_code', label: '编号', width: 110 },
+    { prop: 'lab_sample_name', label: '样本名', width: 110 },
+    { prop: 'experiment_type', label: '实验内容', width: 90 },
+    { prop: 'project_name', label: '项目', width: 130 },
+    { prop: 'topic', label: '课题', minWidth: 120, showOverflowTooltip: true },
+    { prop: 'pool_type', label: '混样/单样', width: 90 },
+    { prop: 'sample_source', label: '样本来源', width: 90 },
+    { prop: 'sample_type', label: '样品类型', width: 90 },
+    { prop: 'library_date', label: '建库日期', width: 100 },
+    { prop: 'sequencing_mode', label: '测序', width: 90 },
+    { prop: 'task_order', label: '单号', width: 110 },
+    { prop: 'target_data_gb', label: '目标数据量', width: 100 },
+    { prop: 'submitted_at', label: '送样时间', width: 110, fmt: (v) => (v ? v.replace('T', ' ').slice(0, 10) : '—') },
+    { prop: 'entered_at', label: '录入时间', width: 160, fmt: (v) => (v ? v.replace('T', ' ').slice(0, 19) : '—') },
+    { prop: 'notes', label: '备注', minWidth: 120, showOverflowTooltip: true },
+  ],
 };
 
 const ADMIN_EDIT_FIELDS = {
@@ -148,6 +187,8 @@ const ADMIN_EDIT_FIELDS = {
     { key: 'status', label: '状态' },
     { key: 'notes', label: '备注', type: 'textarea' },
     { key: 'project_id', label: '归属项目', type: 'project' },
+    { key: 'is_mixed_pool', label: '混样池 ID', type: 'bool' },
+    { key: 'exclude_from_stats', label: '不计入 BRMS 统计', type: 'bool' },
   ],
   zblims: [
     { key: 'customer_sample_name', label: '客户样本名称' },
@@ -280,17 +321,22 @@ const App = {
       year: HUB_YEAR_ALL,
       month: new Date().getMonth() + 1,
     });
+    const modFilter = reactive({
+      project_id: null,
+      year: HUB_YEAR_ALL,
+    });
+    const hubProportionModule = ref('share');
     const analytics = ref(null);
     const importProject = reactive({ project_id: null, project_name: '', new_name: '' });
     const barChartRef = ref(null);
-    const pieChartRef = ref(null);
-    const hostChartRef = ref(null);
+    const proportionChartRef = ref(null);
+    const classChartRef = ref(null);
     const provinceChartRef = ref(null);
     const kindChartRef = ref(null);
     const seqChartRef = ref(null);
     let barChart = null;
-    let pieChart = null;
-    let hostChart = null;
+    let proportionChart = null;
+    let classChart = null;
     let provinceChart = null;
     let kindChart = null;
     let seqChart = null;
@@ -313,8 +359,8 @@ const App = {
       manualRow: {},
     });
 
-    const moduleRecords = ref({ brms: [], zblims: [], dcslims: [] });
-    const recordsTotal = ref({ brms: 0, zblims: 0, dcslims: 0 });
+    const moduleRecords = ref({ brms: [], zblims: [], dcslims: [], labexp: [] });
+    const recordsTotal = ref({ brms: 0, zblims: 0, dcslims: 0, labexp: 0 });
     const recordsLoading = ref(false);
     const recordsQuery = reactive({
       page: 1,
@@ -349,7 +395,7 @@ const App = {
 
     const moduleTableColumns = computed(() => {
       const m = page.value;
-      if (!['brms', 'zblims', 'dcslims'].includes(m)) return [];
+      if (!['brms', 'zblims', 'dcslims', 'labexp'].includes(m)) return [];
       return buildTableColumns(
         m,
         moduleRecords.value[m] || [],
@@ -376,7 +422,7 @@ const App = {
     }
 
     async function preloadModuleFacets(modName) {
-      if (!['brms', 'zblims', 'dcslims'].includes(modName)) return;
+      if (!['brms', 'zblims', 'dcslims', 'labexp'].includes(modName)) return;
       const cols = buildTableColumns(
         modName,
         moduleRecords.value[modName] || [],
@@ -404,6 +450,8 @@ const App = {
       }
       const fkeys = Object.keys(recordsQuery.filters);
       if (fkeys.length) p.set('filters', JSON.stringify(recordsQuery.filters));
+      if (modFilter.project_id) p.set('project_id', modFilter.project_id);
+      if (modFilter.year && modFilter.year !== HUB_YEAR_ALL) p.set('year', String(modFilter.year));
       return p;
     }
 
@@ -440,7 +488,7 @@ const App = {
     }
 
     async function loadModuleExcelColumns(modName) {
-      if (!['brms', 'zblims', 'dcslims'].includes(modName)) return;
+      if (!['brms', 'zblims', 'dcslims', 'labexp'].includes(modName)) return;
       try {
         const data = await api(`/api/${modName}/records/excel-columns`);
         moduleExcelKeys.value = {
@@ -535,6 +583,7 @@ const App = {
       brms: '/api/brms',
       zblims: '/api/zblims',
       dcslims: '/api/dcslims',
+      labexp: '/api/labexp',
     }[page.value] || ''));
 
     const previewColumns = computed(() => {
@@ -609,7 +658,7 @@ const App = {
     const selectedPreviewCount = computed(() => liveImportPlan.value?.will_import ?? 0);
 
     const importDupSummary = computed(() => {
-      if (!['brms', 'zblims', 'dcslims'].includes(page.value) || !mod.preview) return null;
+      if (!['brms', 'zblims', 'dcslims', 'labexp'].includes(page.value) || !mod.preview) return null;
       const plan = liveImportPlan.value;
       if (!plan) return null;
       return {
@@ -806,12 +855,12 @@ const App = {
     }
 
     function disposeCharts() {
-      [barChart, pieChart, hostChart, provinceChart, kindChart, seqChart].forEach((c) => c?.dispose());
-      barChart = pieChart = hostChart = provinceChart = kindChart = seqChart = null;
+      [barChart, proportionChart, classChart, provinceChart, kindChart, seqChart].forEach((c) => c?.dispose());
+      barChart = proportionChart = classChart = provinceChart = kindChart = seqChart = null;
     }
 
     function chartDomReady() {
-      return [barChartRef, pieChartRef, hostChartRef, provinceChartRef, kindChartRef, seqChartRef]
+      return [barChartRef, proportionChartRef, classChartRef, provinceChartRef, kindChartRef, seqChartRef]
         .some((r) => r.value);
     }
 
@@ -911,46 +960,70 @@ const App = {
         });
         barChart?.resize();
       }
-      if (pieChartRef.value) {
-        pieChart = initChart(pieChart, pieChartRef, forceReinit);
-        const pieData = (a.by_project || []).map((p) => ({
-          name: p.project_name,
-          value: p.total,
-          itemStyle: { color: p.color },
-        }));
-        pieChart?.setOption({
-          title: { ...chartTitle, text: '按项目数据占比' },
-          tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
-          series: [{
-            type: 'pie',
-            radius: ['36%', '62%'],
-            center: ['50%', '54%'],
-            data: pieData.length ? pieData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{d}%' },
-          }],
+      if (proportionChartRef.value) {
+        proportionChart = initChart(proportionChart, proportionChartRef, forceReinit);
+        const mod = hubProportionModule.value;
+        const labels = (a.timeline || []).map((t) => t.label);
+        let series = [];
+        let titleText = `三模块数据占比（${a.range_label || '全部年份'}）`;
+        if (mod === 'share') {
+          const share = a.module_share_timeline || a.timeline || [];
+          series = [
+            { name: 'BRMS', type: 'bar', stack: 'pct', data: share.map((t) => t.brms_pct ?? 0), itemStyle: { color: colors.brms } },
+            { name: 'ZBLIMS', type: 'bar', stack: 'pct', data: share.map((t) => t.zblims_pct ?? 0), itemStyle: { color: colors.zblims } },
+            { name: 'DCSLIMS', type: 'bar', stack: 'pct', data: share.map((t) => t.dcslims_pct ?? 0), itemStyle: { color: colors.dcslims } },
+          ];
+        } else {
+          const rows = (a.module_project_timeline || {})[mod] || [];
+          const projLabels = rows.map((r) => r.label);
+          const projNames = [...new Set(rows.flatMap((r) => (r.segments || []).map((s) => s.name)))];
+          titleText = `${mod.toUpperCase()} 按项目（${a.range_label || '全部年份'}）`;
+          series = projNames.map((name) => ({
+            name,
+            type: 'bar',
+            stack: 'proj',
+            data: rows.map((r) => (r.segments || []).find((s) => s.name === name)?.value || 0),
+            itemStyle: { color: (rows.flatMap((r) => r.segments || []).find((s) => s.name === name) || {}).color },
+          }));
+          proportionChart?.setOption({
+            title: { ...chartTitle, text: titleText },
+            tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+            legend: { bottom: 4, type: 'scroll' },
+            grid: { left: 48, right: 20, top: 44, bottom: 52 },
+            xAxis: { type: 'category', data: projLabels },
+            yAxis: { type: 'value', minInterval: 1 },
+            series,
+          });
+          proportionChart?.resize();
+          return;
+        }
+        proportionChart?.setOption({
+          title: { ...chartTitle, text: titleText },
+          tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+          legend: { bottom: 4, type: 'scroll' },
+          grid: { left: 48, right: 20, top: 44, bottom: 52 },
+          xAxis: { type: 'category', data: labels },
+          yAxis: { type: 'value', minInterval: mod === 'share' ? 0 : 1, max: mod === 'share' ? 100 : undefined, axisLabel: mod === 'share' ? { formatter: '{value}%' } : undefined },
+          series,
         });
-        pieChart?.resize();
+        proportionChart?.resize();
       }
-      const hostData = (a.by_host || []).map((h) => ({ name: h.name, value: h.count }));
-      if (hostChartRef.value) {
-        hostChart = initChart(hostChart, hostChartRef, forceReinit);
-        hostChart?.setOption({
-          title: { ...chartTitle, text: '宿主物种分布（BRMS）' },
+      const classData = (a.by_class || []).map((h) => ({ name: h.name, value: h.count }));
+      if (classChartRef.value) {
+        classChart = initChart(classChart, classChartRef, forceReinit);
+        classChart?.setOption({
+          title: { ...chartTitle, text: '按物种纲统计（BRMS）' },
           tooltip: { trigger: 'axis' },
           grid: { left: 52, right: 16, top: 44, bottom: 68 },
           xAxis: {
             type: 'category',
-            data: hostData.map((d) => d.name),
-            axisLabel: { rotate: 35, interval: 0, fontSize: 11 },
+            data: classData.map((d) => d.name),
+            axisLabel: { rotate: 25, interval: 0, fontSize: 11 },
           },
           yAxis: { type: 'value', minInterval: 1 },
-          series: [{
-            type: 'bar',
-            data: hostData.map((d) => d.value),
-            itemStyle: { color: '#5e5ce6' },
-          }],
+          series: [{ type: 'bar', data: classData.map((d) => d.value), itemStyle: { color: '#9333ea' } }],
         });
-        hostChart?.resize();
+        classChart?.resize();
       }
       const provData = (a.by_province || []).map((p) => ({ name: p.name, value: p.count }));
       if (provinceChartRef.value) {
@@ -1031,6 +1104,10 @@ const App = {
       }
     }
 
+    watch(hubProportionModule, () => {
+      if (page.value === 'hub' && analytics.value) renderCharts(true);
+    });
+
     watch(
       () => [hubFilter.project_id, hubFilter.period, hubFilter.year, hubFilter.month],
       () => {
@@ -1054,7 +1131,7 @@ const App = {
     const hubSearchItems = ref([]);
     const importHistory = ref([]);
     const importHistoryLoading = ref(false);
-    const MODULE_API_NAME = { brms: 'BRMS', zblims: 'ZBLIMS', dcslims: 'DCSLIMS' };
+    const MODULE_API_NAME = { brms: 'BRMS', zblims: 'ZBLIMS', dcslims: 'DCSLIMS', labexp: 'LABEXP' };
 
     async function searchNames(q) {
       if (!q) { hubSearchItems.value = []; nameSuggestions.value = []; return; }
@@ -1087,7 +1164,7 @@ const App = {
 
     async function loadModuleRecords(moduleKey) {
       const modName = moduleKey || page.value;
-      if (!['brms', 'zblims', 'dcslims'].includes(modName)) return;
+      if (!['brms', 'zblims', 'dcslims', 'labexp'].includes(modName)) return;
       recordsLoading.value = true;
       try {
         const url = `/api/${modName}/records?${recordsListParams(modName)}&_=${Date.now()}`;
@@ -1182,15 +1259,26 @@ const App = {
       }
     }
 
+    function resetModFilter() {
+      modFilter.project_id = null;
+      modFilter.year = HUB_YEAR_ALL;
+    }
+
+    function onModFilterChange() {
+      recordsQuery.page = 1;
+      if (['brms', 'zblims', 'dcslims', 'labexp'].includes(page.value)) loadModuleRecords(page.value);
+    }
+
     function goModule(m) {
       page.value = m;
       uploadOpen.value = false;
       resetImportState();
       clearRecordSelection();
       adminInlineEdit.value = false;
+      resetModFilter();
       if (m === 'hub') refreshHubDashboard();
       if (m === 'admin' && admin.enterAdmin) admin.enterAdmin();
-      if (['brms', 'zblims', 'dcslims'].includes(m)) {
+      if (['brms', 'zblims', 'dcslims', 'labexp'].includes(m)) {
         resetRecordsQuery();
         loadModuleExcelColumns(m);
         loadModuleRecords(m);
@@ -1239,7 +1327,7 @@ const App = {
 
     function jumpToModule(m) {
       page.value = m;
-      if (['brms', 'zblims', 'dcslims'].includes(m)) {
+      if (['brms', 'zblims', 'dcslims', 'labexp'].includes(m)) {
         resetRecordsQuery();
         loadModuleExcelColumns(m);
         loadModuleRecords(m);
@@ -1467,7 +1555,7 @@ const App = {
         const ok = await confirmBrmsImportSummary();
         if (!ok) return;
       }
-      if (['brms', 'zblims', 'dcslims'].includes(page.value)) {
+      if (['brms', 'zblims', 'dcslims', 'labexp'].includes(page.value)) {
         const unresolved = (mod.preview.rows || []).filter(
           (r) => r._dup_status === 'conflict' && !r._dup_action
         );
@@ -1642,7 +1730,7 @@ const App = {
         return;
       }
       m = page.value;
-      if (!['brms', 'zblims', 'dcslims'].includes(m)) return;
+      if (!['brms', 'zblims', 'dcslims', 'labexp'].includes(m)) return;
       cols = moduleTableColumns.value.filter((c) => exportDialog.selectedColProps.includes(c.prop));
       if (!cols.length) {
         ElementPlus.ElMessage.warning('请至少选择一列');
@@ -1759,7 +1847,7 @@ const App = {
     async function refreshAfterAdminChange(moduleKey) {
       const m = moduleKey || page.value;
       clearRecordSelection();
-      if (['brms', 'zblims', 'dcslims'].includes(m)) {
+      if (['brms', 'zblims', 'dcslims', 'labexp'].includes(m)) {
         await loadModuleRecords(m);
       }
       await loadHubStats();
@@ -1937,8 +2025,8 @@ const App = {
       }
       window.addEventListener('resize', () => {
         barChart?.resize();
-        pieChart?.resize();
-        hostChart?.resize();
+        proportionChart?.resize();
+        classChart?.resize();
         provinceChart?.resize();
         kindChart?.resize();
         seqChart?.resize();
@@ -1950,7 +2038,8 @@ const App = {
       changePwdDialog, openChangePassword, submitChangePassword,
       page, goModule, jumpToModule, MODULES, pageTitle, RECORD_COLS,
       importTemplateConfig, templateDownloadHref, IMPORT_TEMPLATES,
-      hubStats, hubStatsMeta, hubDashboardLoading, hubFilter, HUB_YEAR_ALL, hubFilterAllYears, hubAnalyticsRangeLabel,
+      hubStats, hubStatsMeta, hubDashboardLoading, hubFilter, modFilter, hubProportionModule,
+      HUB_YEAR_ALL, hubFilterAllYears, hubAnalyticsRangeLabel, onModFilterChange, resetModFilter,
       dcsDataVolume, fmtHubNum,
       analytics, analyticsYearHint, projects, importProject, loadProjects, createProject,
       hubSampleName, hubData, hubLoading, loadHubSample, openHubLookup, loadAnalytics,
@@ -1973,7 +2062,7 @@ const App = {
       importHistory, importHistoryLoading, importRevokeHint, loadImportHistory, revokeImportLog,
       hubZblimsColumns, hubDcslimsColumns, hubZblimsColFilters, hubDcslimsColFilters,
       hubCellFmt, onHubSubSelectionChange, hubSubSelection, hubZblimsTableRef, hubDcslimsTableRef,
-      barChartRef, pieChartRef, hostChartRef, provinceChartRef, kindChartRef, seqChartRef,
+      barChartRef, proportionChartRef, classChartRef, provinceChartRef, kindChartRef, seqChartRef,
       disposeCharts, refreshHubDashboard,
       isAdmin, editDialog, adminEditFields, batchDialog, batchEditFields, batchNameKey,
       selectedRecords, selectedCount, recordsTableRef, adminInlineEdit, inlineEditProps,
@@ -2017,6 +2106,7 @@ const App = {
     <aside class="app-aside">
       <div class="brand">Lab Platform</div>
       <div class="nav-item" :class="{active: page==='hub'}" @click="goModule('hub')">首页</div>
+      <div class="nav-item labexp-nav" :class="{active: page==='labexp'}" @click="goModule('labexp')">实验管理</div>
       <div class="nav-item" :class="{active: page==='brms'}" @click="goModule('brms')">BRMS</div>
       <div class="nav-item" :class="{active: page==='zblims'}" @click="goModule('zblims')">ZBLIMS</div>
       <div class="nav-item" :class="{active: page==='dcslims'}" @click="goModule('dcslims')">DCSLIMS</div>
@@ -2073,31 +2163,43 @@ const App = {
             <span style="color:#64748b;font-size:12px;margin-left:8px">默认不限项目/年份（库内全部）；图表可按送样时间筛选</span>
           </div>
           <el-alert v-if="analyticsYearHint" :title="analyticsYearHint" type="warning" show-icon :closable="false" style="margin-bottom:12px" />
-          <el-row :gutter="12" style="margin-bottom:16px">
+          <el-row :gutter="12" class="stat-cards-row" style="margin-bottom:16px">
             <el-col :span="4"><el-card class="stat-card brms"><div class="num">{{ hubStats.brms_samples||0 }}</div><div class="lbl">BRMS 样本（库内总量）</div></el-card></el-col>
-            <el-col :span="4"><el-card class="stat-card zblims"><div class="num">{{ hubStats.zblims_extractions||0 }}</div><div class="lbl">ZBLIMS 核酸份数（衍生物编号）</div></el-card></el-col>
-            <el-col :span="4"><el-card class="stat-card dcslims"><div class="num">{{ hubStats.dcslims_runs||0 }}</div><div class="lbl">DCSLIMS 生产样品（生产编号）</div></el-card></el-col>
+            <el-col :span="4"><el-card class="stat-card zblims"><div class="num">{{ hubStats.zblims_extractions||0 }}</div><div class="lbl">ZBLIMS 核酸份数</div></el-card></el-col>
+            <el-col :span="4"><el-card class="stat-card dcslims"><div class="num">{{ hubStats.dcslims_runs||0 }}</div><div class="lbl">DCSLIMS 生产样品</div></el-card></el-col>
             <el-col :span="4"><el-card class="stat-card pending"><div class="num">{{ (hubStats.pending_zblims_links||0)+(hubStats.pending_dcslims_links||0) }}</div><div class="lbl">待关联（库内）</div></el-card></el-col>
             <el-col :span="4">
               <el-card class="stat-card dcs-base">
                 <div class="num stat-num-compact">{{ fmtHubNum(dcsDataVolume?.sam_base_num?.total) }}</div>
-                <div class="lbl">samBaseNum 总和（Gb）<br>样本均 {{ fmtHubNum(dcsDataVolume?.sam_base_num?.average) }} Gb</div>
+                <div class="lbl">bases总和（Tb）<br>均 {{ fmtHubNum(dcsDataVolume?.sam_base_num?.average) }} Tb</div>
               </el-card>
             </el-col>
             <el-col :span="4">
               <el-card class="stat-card dcs-read">
                 <div class="num stat-num-compact">{{ fmtHubNum(dcsDataVolume?.sam_read_num?.total) }}</div>
-                <div class="lbl">samReadNum 总和（Mb）<br>样本均 {{ fmtHubNum(dcsDataVolume?.sam_read_num?.average) }} Mb</div>
+                <div class="lbl">read总和（Gb）<br>均 {{ fmtHubNum(dcsDataVolume?.sam_read_num?.average) }} Gb</div>
               </el-card>
             </el-col>
           </el-row>
           <el-row :gutter="12" class="hub-charts-grid">
             <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="barChartRef" class="chart-box"></div></el-card></el-col>
-            <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="pieChartRef" class="chart-box"></div></el-card></el-col>
+            <el-col :span="8">
+              <el-card class="hub-chart-card" shadow="hover">
+                <div class="chart-toolbar">
+                  <el-radio-group v-model="hubProportionModule" size="small">
+                    <el-radio-button value="share">三模块占比</el-radio-button>
+                    <el-radio-button value="brms">BRMS</el-radio-button>
+                    <el-radio-button value="zblims">ZBLIMS</el-radio-button>
+                    <el-radio-button value="dcslims">DCSLIMS</el-radio-button>
+                  </el-radio-group>
+                </div>
+                <div ref="proportionChartRef" class="chart-box"></div>
+              </el-card>
+            </el-col>
             <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="kindChartRef" class="chart-box"></div></el-card></el-col>
           </el-row>
           <el-row :gutter="12" class="hub-charts-grid">
-            <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="hostChartRef" class="chart-box"></div></el-card></el-col>
+            <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="classChartRef" class="chart-box"></div></el-card></el-col>
             <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="provinceChartRef" class="chart-box"></div></el-card></el-col>
             <el-col :span="8"><el-card class="hub-chart-card" shadow="hover"><div ref="seqChartRef" class="chart-box"></div></el-card></el-col>
           </el-row>
@@ -2364,7 +2466,20 @@ const App = {
         </template>
 
         <!-- 模块：数据总览表 -->
-        <template v-if="['brms','zblims','dcslims'].includes(page) && !uploadOpen">
+        <template v-if="['brms','zblims','dcslims','labexp'].includes(page) && !uploadOpen">
+          <div class="module-filter-bar">
+            <span style="font-weight:600;color:#475569">列表筛选</span>
+            <el-select v-model="modFilter.project_id" placeholder="不限项目" clearable style="width:200px" @change="onModFilterChange">
+              <el-option label="不限项目" :value="null" />
+              <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id">
+                <span :style="{color:p.color}">●</span> {{ p.name }}
+              </el-option>
+            </el-select>
+            <el-select v-model="modFilter.year" style="width:120px" @change="onModFilterChange">
+              <el-option v-for="opt in yearOptions" :key="'mod-'+String(opt.value)" :label="opt.label" :value="opt.value" />
+            </el-select>
+            <el-button type="primary" size="small" @click="onModFilterChange">应用筛选</el-button>
+          </div>
           <el-card style="margin-bottom:12px">
             <p style="margin:0 0 12px;color:#666">{{ MODULES[page].desc }}</p>
             <el-space wrap>

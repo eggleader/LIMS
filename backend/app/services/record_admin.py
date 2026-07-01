@@ -56,6 +56,10 @@ async def update_brms(
         if old != val:
             changes[key] = {"from": old, "to": val}
         setattr(sample, key, val)
+    if body.is_mixed_pool is True:
+        sample.exclude_from_stats = True
+    elif body.is_mixed_pool is False and body.exclude_from_stats is None:
+        pass
     sample.updated_at = datetime.utcnow()
     if changes:
         labels = [FIELD_LABELS.get(k, k) for k in changes]

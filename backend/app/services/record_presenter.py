@@ -191,6 +191,8 @@ async def serialize_brms_list(db: AsyncSession, samples: list[BrmsSample]) -> li
                 "habitat": s.habitat,
                 "notes": s.notes,
                 "status": s.status,
+                "is_mixed_pool": s.is_mixed_pool,
+                "exclude_from_stats": s.exclude_from_stats,
                 "lifecycle_status": lc,
                 "lifecycle_label": LIFECYCLE_LABELS.get(lc, "在库"),
                 "excel_fields": excel,
@@ -280,6 +282,49 @@ async def serialize_dcslims_list(db: AsyncSession, rows: list[DcslimsSequencingR
                 "raw_data_gb": x.raw_data_gb,
                 "link_status": x.link_status,
                 "excel_fields": excel,
+                **_meta_block(
+                    entry_mode=up.get("entry_mode") or "批量上传",
+                    uploaded_by_name=up.get("uploaded_by_name"),
+                    submitted_at=x.submitted_at,
+                    entered_at=x.entered_at,
+                    updated_at=x.updated_at,
+                    project_id=x.project_id,
+                    project_name=proj.name if proj else None,
+                    project_color=proj.color if proj else None,
+                ),
+            }
+        )
+    return items
+
+
+async def serialize_labexp_list(db: AsyncSession, rows: list) -> list[dict[str, Any]]:
+    from app.models import LabExperimentRecord
+
+    log_ids = {x.import_log_id for x in rows if x.import_log_id}
+    uploaders = await _load_import_uploaders(db, log_ids)
+    items: list[dict[str, Any]] = []
+    for x in rows:
+        if not isinstance(x, LabExperimentRecord):
+            continue
+        proj = x.project
+        up = uploaders.get(x.import_log_id or "", {})
+        items.append(
+            {
+                "id": x.id,
+                "experiment_type": x.experiment_type,
+                "lab_code": x.lab_code,
+                "storage_location": x.storage_location,
+                "lab_sample_name": x.lab_sample_name,
+                "customer_sample_name": x.customer_sample_name,
+                "topic": x.topic,
+                "pool_type": x.pool_type,
+                "sample_source": x.sample_source,
+                "sample_type": x.sample_type,
+                "library_date": x.library_date,
+                "sequencing_mode": x.sequencing_mode,
+                "task_order": x.task_order,
+                "target_data_gb": x.target_data_gb,
+                "notes": x.notes,
                 **_meta_block(
                     entry_mode=up.get("entry_mode") or "批量上传",
                     uploaded_by_name=up.get("uploaded_by_name"),

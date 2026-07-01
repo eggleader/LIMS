@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.importers.brms_bgi import detect_brms_kind
-from app.models import BrmsSample, DcslimsSequencingRun, ImportLog, ZblimsExtraction
+from app.models import BrmsSample, DcslimsSequencingRun, ImportLog, LabExperimentRecord, ZblimsExtraction
 from app.services.module_services import (
     BrmsService,
     DcslimsService,
@@ -35,7 +35,7 @@ from app.services.brms_reconcile import (
     brms_row_to_mapped,
     summarize_duplicates,
 )
-from app.services.record_change_log import log_record_change
+from app.services.lab_experiment_service import LabExperimentService
 from app.services.record_presenter import entry_mode_label
 from app.services.submitted_at_util import extract_submitted_at_from_shipping_meta, parse_submitted_at
 from app.services.dcs_reconcile import apply_dcs_duplicate_info
@@ -991,3 +991,97 @@ class ImportFlowService:
             detail={"entry_mode": "手动录入"},
         )
         return sample
+
+    async def preview_labexp(
+        self,
+        db: AsyncSession,
+        path: Path,
+        file_name: str | None = None,
+    ) -> dict[str, Any]:
+        svc = LabExperimentService()
+        parsed = svc.importer.parse(path)
+        brms_map, proj_map = await svc.prefetch_context(db)
+        columns = parsed.columns
+        out_rows: list[dict] = []
+        skipped = 0
+        for row in parsed.rows:
+            fields, errors = await svc.validate_row(db, row, brms_map, proj_map)
+            if not fields:
+                skipped += 1
+                continue
+            out_rows.append(
+                {
+                    "_row_id": str(uuid.uuid4()),
+                    "_selected": len(errors) == 0,
+                    "_errors": errors,
+                    **row,
+                }
+            )
+        payload = {
+            "module": "LABEXP",
+            "file_name": file_name or path.name,
+            "columns": columns,
+            "meta": parsed.meta,
+            "rows": out_rows,
+            "total_rows": len(out_rows),
+            "valid_rows": sum(1 for r in out_rows if not r.get("_errors")),
+            "skipped_not_in_brms": skipped,
+        }
+        return package_preview_response(payload)
+
+    async def commit_labexp(
+        self,
+        db: AsyncSession,
+        rows: list[dict],
+        uploaded_by: str | None,
+        ignore_errors: bool,
+        file_name: str | None,
+        project_id: str | None = None,
+        project_name: str | None = None,
+        submitted_at_raw: str | None = None,
+        meta: dict | None = None,
+        preview_id: str | None = None,
+    ) -> ImportLog:
+        rows, meta, preview_id = _resolve_commit_rows(rows, meta, preview_id)
+        entered_at, submitted_at = _resolve_batch_times(meta, submitted_at_raw)
+        svc = LabExperimentService()
+        brms_map, proj_map = await svc.prefetch_context(db)
+        log = ImportLog(
+            module="LABEXP",
+            import_type="labexp",
+            file_name=file_name,
+            uploaded_by=uploaded_by,
+            project_id=project_id,
+            submitted_at=submitted_at,
+            total_rows=len(rows),
+            success_rows=0,
+            failed_rows=0,
+        )
+        db.add(log)
+        await db.flush()
+        ok = 0
+        fail = 0
+        for row in rows:
+            if not row.get("_selected"):
+                fail += 1
+                continue
+            fields, errors = await svc.validate_row(db, row, brms_map, proj_map)
+            if errors and not ignore_errors:
+                fail += 1
+                continue
+            if not fields:
+                fail += 1
+                continue
+            rec = svc.record_from_fields(
+                fields,
+                import_log_id=log.id,
+                submitted_at=submitted_at,
+                entered_at=entered_at,
+            )
+            db.add(rec)
+            ok += 1
+        log.success_rows = ok
+        log.failed_rows = fail
+        await db.flush()
+        drop_staged_preview(preview_id)
+        return log

@@ -14,6 +14,8 @@ from app.api.dcslims_routes import router as dcslims_router
 from app.api.hub_routes import router as hub_router
 from app.api.project_routes import router as project_router
 from app.api.import_log_routes import router as import_log_router
+from app.api.labexp_routes import router as labexp_router
+from app.api.species_class_routes import router as species_class_router
 from app.api.zblims_routes import router as zblims_router
 from app.bootstrap import ensure_default_users
 from app.bootstrap_grants import ensure_default_grants
@@ -77,20 +79,25 @@ app.include_router(admin_router)
 app.include_router(hub_router)
 app.include_router(project_router)
 app.include_router(brms_router)
+app.include_router(labexp_router)
 app.include_router(zblims_router)
 app.include_router(dcslims_router)
+app.include_router(species_class_router)
 app.include_router(import_log_router)
 
 if VENDOR_DIR.is_dir():
     app.mount("/vendor", StaticFiles(directory=VENDOR_DIR), name="vendor")
 assets_dir = STATIC_DIR / "assets"
+templates_dir = STATIC_DIR / "templates"
 if assets_dir.is_dir():
     app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+if templates_dir.is_dir():
+    app.mount("/templates", StaticFiles(directory=templates_dir), name="templates")
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "modules": ["BRMS", "ZBLIMS", "DCSLIMS"]}
+    return {"status": "ok", "modules": ["BRMS", "ZBLIMS", "DCSLIMS", "LABEXP"]}
 
 
 @app.get("/")

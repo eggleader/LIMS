@@ -18,6 +18,19 @@ from app.services.record_presenter import (
     serialize_dcslims_list,
     serialize_zblims_list,
 )
+from app.services.submitted_at_util import stats_time_column
+
+
+def _apply_year_filter(stmt: Select, model, year: int | None) -> Select:
+    if not year:
+        return stmt
+    from datetime import datetime
+
+    start = datetime(year, 1, 1)
+    end = datetime(year + 1, 1, 1)
+    tcol = stats_time_column(model.submitted_at, model.entered_at)
+    return stmt.where(tcol >= start, tcol < end)
+
 
 # BRMS 可排序列（系统字段）
 BRMS_SORT: dict[str, Any] = {
@@ -270,6 +283,8 @@ async def list_brms(
     if query.project_id:
         stmt = stmt.where(BrmsSample.project_id == query.project_id)
         count_stmt = count_stmt.where(BrmsSample.project_id == query.project_id)
+    stmt = _apply_year_filter(stmt, BrmsSample, query.year)
+    count_stmt = _apply_year_filter(count_stmt, BrmsSample, query.year)
 
     stmt = _apply_brms_filters(stmt, query.filters)
     count_stmt = _apply_brms_filters(count_stmt, query.filters)
@@ -308,6 +323,8 @@ async def list_zblims(
     if query.project_id:
         stmt = stmt.where(ZblimsExtraction.project_id == query.project_id)
         count_stmt = count_stmt.where(ZblimsExtraction.project_id == query.project_id)
+    stmt = _apply_year_filter(stmt, ZblimsExtraction, query.year)
+    count_stmt = _apply_year_filter(count_stmt, ZblimsExtraction, query.year)
 
     stmt = _apply_zblims_filters(stmt, query.filters)
     count_stmt = _apply_zblims_filters(count_stmt, query.filters)
@@ -343,6 +360,8 @@ async def list_dcslims(
     if query.project_id:
         stmt = stmt.where(DcslimsSequencingRun.project_id == query.project_id)
         count_stmt = count_stmt.where(DcslimsSequencingRun.project_id == query.project_id)
+    stmt = _apply_year_filter(stmt, DcslimsSequencingRun, query.year)
+    count_stmt = _apply_year_filter(count_stmt, DcslimsSequencingRun, query.year)
 
     stmt = _apply_dcs_filters(stmt, query.filters)
     count_stmt = _apply_dcs_filters(count_stmt, query.filters)

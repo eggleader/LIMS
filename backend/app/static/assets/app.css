@@ -24,9 +24,26 @@ body { margin: 0; font-family: "PingFang SC", "Helvetica Neue", sans-serif; back
   display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
 }
 .app-content { padding: 20px; flex: 1; overflow: auto; }
-.stat-card { text-align: center; }
-.stat-card .num { font-size: 30px; font-weight: 700; color: #1a5fb4; }
-.stat-card .lbl { color: #666; font-size: 13px; margin-top: 6px; }
+.stat-card { text-align: center; height: 100%; }
+.stat-card .el-card__body {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 118px; padding: 16px 10px;
+}
+.stat-card .num { font-size: 28px; font-weight: 700; color: #1a5fb4; line-height: 1.2; }
+.stat-card .lbl { color: #666; font-size: 12px; margin-top: 8px; line-height: 1.45; min-height: 36px; }
+.stat-cards-row .el-col { display: flex; margin-bottom: 12px; }
+.stat-cards-row .el-card { flex: 1; width: 100%; }
+.hub-chart-card .chart-toolbar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center;
+  margin-bottom: 4px;
+}
+.module-filter-bar {
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px;
+  padding: 12px 14px; background: #f8fafc; border-radius: 8px; border: 1px solid #e4e7ed;
+}
+.module-panel.labexp { border-left: 4px solid #9333ea; }
+.module-panel.labexp h4 { background: #f5f3ff; color: #7e22ce; }
+.nav-item.labexp-nav { color: #c4b5fd; }
 .hub-chart-card .el-card__body { padding: 10px 12px 8px; }
 .chart-box { height: 300px; width: 100%; min-height: 300px; }
 .hub-charts-grid { margin-bottom: 16px; }
