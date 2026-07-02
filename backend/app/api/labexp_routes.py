@@ -114,22 +114,30 @@ async def import_commit(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    log = await flow.commit_labexp(
-        db,
-        body.rows or [],
-        user.id,
-        body.ignore_errors,
-        body.file_name,
-        project_id=body.project_id,
-        project_name=body.project_name,
-        submitted_at_raw=body.submitted_at,
-        meta=body.meta,
-        preview_id=body.preview_id,
-    )
+    try:
+        log = await flow.commit_labexp(
+            db,
+            body.rows or [],
+            user.id,
+            body.ignore_errors,
+            body.file_name,
+            project_id=body.project_id,
+            project_name=body.project_name,
+            submitted_at_raw=body.submitted_at,
+            meta=body.meta,
+            preview_id=body.preview_id,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     await db.commit()
+    ed = log.error_details or {}
     return ImportCommitResponse(
         import_log_id=log.id,
+        module="LABEXP",
+        total_rows=log.total_rows,
         success_rows=log.success_rows,
         failed_rows=log.failed_rows,
-        total_rows=log.total_rows,
+        errors=ed.get("errors", []),
+        skipped_identical=ed.get("skipped_identical", 0),
+        skipped_conflict=ed.get("skipped_conflict", 0),
     )
