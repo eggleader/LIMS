@@ -47,6 +47,7 @@ from app.services.import_prefetch import (
 from app.services.import_commit_util import commit_chunk, commit_chunk_size, flush_import_progress
 from app.services.import_preview_plan import compute_import_plan, merge_staged_with_ui
 from app.services.import_staging import drop_staged_preview, load_staged_preview, package_preview_response
+from app.services.record_change_log import log_record_change
 from app.services.zblims_reconcile import apply_zblims_duplicate_info
 
 
