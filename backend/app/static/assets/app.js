@@ -720,6 +720,11 @@ const App = {
 
     const brmsPerRowSubmitted = computed(() => !!mod.preview?.meta?.per_row_submitted_at);
 
+    const isMixedPoolImport = computed(
+      () => page.value === 'brms'
+        && (mod.preview?.module === 'MIXED' || mod.preview?.meta?.import_type === 'mixed_pool')
+    );
+
     const brmsKindSummary = computed(() => {
       if (page.value !== 'brms' || !mod.preview) return null;
       const plan = liveImportPlan.value;
@@ -748,7 +753,7 @@ const App = {
 
     const importPreviewDisplayRows = computed(() => {
       const rows = mod.preview?.rows || [];
-      if (page.value === 'labexp') return rows;
+      if (page.value === 'labexp' || isMixedPoolImport.value) return rows;
       if (importPreviewTab.value === 'new') {
         return rows.filter((r) => (r._dup_status || 'new') === 'new');
       }
@@ -1459,8 +1464,10 @@ const App = {
           const skipped = mod.preview.skipped_identical_preview ?? dup.identical ?? 0;
           if (skipped) tip += `，${skipped} 行与库内完全相同已自动跳过`;
         }
-        if (page.value !== 'labexp') {
+        if (page.value !== 'labexp' && !isMixedPoolImport.value) {
           tip += `，待处理 ${actionable} 行（新增 ${dup.new ?? 0} · 有差异 ${dup.conflict ?? 0}）`;
+        } else if (isMixedPoolImport.value) {
+          tip += `，可登记 ${mod.preview.valid_rows ?? actionable} 行混样关系`;
         } else {
           tip += `，可导入 ${mod.preview.valid_rows ?? actionable} 行`;
         }
@@ -1640,7 +1647,7 @@ const App = {
 
     async function commitModImport() {
       if ((!mod.preview?.rows?.length && !mod.previewId) || !apiPrefix.value) return;
-      if (page.value === 'brms') {
+      if (page.value === 'brms' && !isMixedPoolImport.value) {
         if (!brmsPerRowSubmitted.value && !mod.submittedAt) {
           ElementPlus.ElMessage.warning('请填写本批次送样时间');
           return;
@@ -1655,6 +1662,22 @@ const App = {
         const ok = await confirmBrmsImportSummary();
         if (!ok) return;
       }
+      if (page.value === 'brms' && isMixedPoolImport.value) {
+        const errRows = (mod.preview.rows || []).filter((r) => (r._errors || []).length);
+        if (errRows.length) {
+          ElementPlus.ElMessage.warning(`还有 ${errRows.length} 行校验未通过，请修正后再提交`);
+          return;
+        }
+        try {
+          await ElementPlus.ElMessageBox.confirm(
+            '确认登记混样池及组成样本关系？',
+            '确认混样登记',
+            { confirmButtonText: '确认', cancelButtonText: '取消', type: 'info' }
+          );
+        } catch (_) {
+          return;
+        }
+      }
       if (['brms', 'zblims', 'dcslims'].includes(page.value)) {
         const unresolved = (mod.preview.rows || []).filter(
           (r) => r._dup_status === 'conflict' && !r._dup_action
@@ -1664,14 +1687,16 @@ const App = {
           return;
         }
       }
-      const needBatchSubmitted = page.value !== 'labexp' && !(page.value === 'brms' && brmsPerRowSubmitted.value);
+      const needBatchSubmitted = page.value !== 'labexp'
+        && !isMixedPoolImport.value
+        && !(page.value === 'brms' && brmsPerRowSubmitted.value);
       if (needBatchSubmitted && !mod.submittedAt) {
         ElementPlus.ElMessage.warning('请填写本批次送样时间');
         return;
       }
       mod.loading = true;
       try {
-        const proj = page.value === 'labexp' ? {} : await resolveImportProject();
+        const proj = (page.value === 'labexp' || isMixedPoolImport.value) ? {} : await resolveImportProject();
         mod.commitResult = await api(apiPrefix.value + '/import/commit', {
           method: 'POST',
           body: {
@@ -2174,7 +2199,7 @@ const App = {
       hubSampleName, hubData, hubLoading, loadHubSample, openHubLookup, loadAnalytics,
       searchNames, nameSuggestions, hubSearchItems,
       uploadOpen, openUpload, mod, previewColumns, selectedPreviewCount, brmsDupSummary,
-      brmsPerRowSubmitted, brmsKindSummary, previewTruncated, importDupSummary, importRowWillImport,
+      brmsPerRowSubmitted, brmsKindSummary, isMixedPoolImport, previewTruncated, importDupSummary, importRowWillImport,
       importPreviewTab, importPreviewTabCounts, importPreviewDisplayRows, liveImportPlan,
       applyNewPreviewBatch,
       brmsRowWillImport, onBrmsDupActionChange, applyBrmsDupBatch, toggleBrmsIdenticalOverwrite,
@@ -2822,7 +2847,7 @@ const App = {
             <el-button v-if="page!=='labexp'" @click="mod.manualOpen=true; mod.preview=null">手动添加行到预览表</el-button>
             <el-checkbox v-if="page!=='labexp'" v-model="mod.ignoreErrors" style="margin-left:16px">忽略无法关联 BRMS 的行</el-checkbox>
             <el-button style="margin-left:12px" @click="uploadOpen=false; resetImportState()">返回列表</el-button>
-            <div v-if="page!=='labexp'" class="import-project-bar">
+            <div v-if="page!=='labexp' && !isMixedPoolImport" class="import-project-bar">
               <span style="font-weight:600;margin-right:8px">归属项目 <span style="color:#f56c6c">*</span></span>
               <el-select v-model="importProject.project_id" filterable placeholder="选择已有项目" style="width:220px;margin-right:8px" clearable>
                 <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id">
@@ -2835,7 +2860,10 @@ const App = {
             <div v-else-if="page==='labexp'" class="import-project-bar" style="margin-top:12px">
               <span style="color:#888;font-size:12px">实验管理按表格 E 列客户样本名、F 列项目匹配库内数据；无需选择归属项目。</span>
             </div>
-            <div v-if="page!=='labexp' && !(page==='brms' && brmsPerRowSubmitted)" class="import-project-bar" style="margin-top:12px">
+            <div v-else-if="isMixedPoolImport" class="import-project-bar" style="margin-top:12px">
+              <span style="color:#888;font-size:12px">混样登记按表格「归属项目」列匹配系统项目；无需选择本批次归属项目或送样时间。</span>
+            </div>
+            <div v-if="page!=='labexp' && !isMixedPoolImport && !(page==='brms' && brmsPerRowSubmitted)" class="import-project-bar" style="margin-top:12px">
               <span style="font-weight:600;margin-right:8px">送样时间 <span style="color:#f56c6c">*</span></span>
               <el-date-picker v-model="mod.submittedAt" type="date" value-format="YYYY-MM-DD"
                 placeholder="本批次送样日期" style="width:180px" />

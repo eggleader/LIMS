@@ -244,6 +244,18 @@ async def import_preview(
 ):
     path = await save_upload(file)
     try:
+        from app.services.mixed_pool_import import (
+            detect_mixed_pool_workbook,
+            parse_mixed_pool_rows,
+            preview_mixed_pools,
+        )
+
+        if detect_mixed_pool_workbook(path):
+            rows = parse_mixed_pool_rows(path)
+            data = await preview_mixed_pools(db, rows)
+            data["file_name"] = file.filename or path.name
+            data["meta"] = {"import_type": "mixed_pool"}
+            return ImportPreviewResponse(**data)
         data = await flow.preview_brms(db, path, None, None)
         return ImportPreviewResponse(**data)
     finally:
@@ -268,6 +280,18 @@ async def import_commit(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    if body.meta and body.meta.get("import_type") == "mixed_pool":
+        from app.services.mixed_pool_import import commit_mixed_pools
+
+        result = await commit_mixed_pools(db, body.rows or [], user.id)
+        await db.commit()
+        return ImportCommitResponse(
+            import_log_id="mixed",
+            module="BRMS",
+            total_rows=result["total_rows"],
+            success_rows=result["success_rows"],
+            failed_rows=result["failed_rows"],
+        )
     await ensure_project_import(db, user, body.project_id, body.project_name)
     try:
         log = await flow.commit_brms(
@@ -358,6 +382,7 @@ async def mixed_pools_commit(
     await db.commit()
     return ImportCommitResponse(
         import_log_id="mixed",
+        module="BRMS",
         success_rows=result["success_rows"],
         failed_rows=result["failed_rows"],
         total_rows=result["total_rows"],

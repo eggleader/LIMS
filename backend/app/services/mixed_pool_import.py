@@ -15,9 +15,54 @@ from app.services.module_services import BrmsService
 
 COLUMNS = ["原始样本名称", "混样池客户样本名称", "归属项目", "备注"]
 
+MIXED_POOL_HEADER_MARKERS = (
+    "混样池客户样本名称",
+    "混样池ID",
+)
+MIXED_MEMBER_HEADER_MARKERS = (
+    "原始样本名称",
+    "组成样本名称",
+    "成员样本名称",
+)
+
+
+def _mixed_pool_sheet_name(path) -> str | None:
+    from openpyxl import load_workbook
+
+    wb = load_workbook(path, read_only=True)
+    try:
+        for name in wb.sheetnames:
+            if "混样" in name and "说明" not in name:
+                return name
+        for name in wb.sheetnames:
+            if "混样" in name:
+                return name
+        return wb.sheetnames[0] if wb.sheetnames else None
+    finally:
+        wb.close()
+
+
+def detect_mixed_pool_workbook(path) -> bool:
+    """混样登记模板：工作表或表头含混样池字段，而非华大「送样表格」。"""
+    from pathlib import Path as P
+
+    if "混样" in P(path).name:
+        return True
+    sheet = _mixed_pool_sheet_name(path)
+    if sheet and "混样" in sheet:
+        return True
+    _, headers, _ = load_sheet_rows(path, sheet_name=sheet, header_row=1)
+    header_set = {str(h).strip() for h in headers if h}
+    has_pool = any(m in header_set for m in MIXED_POOL_HEADER_MARKERS)
+    has_member = any(m in header_set for m in MIXED_MEMBER_HEADER_MARKERS)
+    if has_pool and has_member:
+        return True
+    return False
+
 
 def parse_mixed_pool_rows(path) -> list[dict[str, Any]]:
-    _, headers, rows = load_sheet_rows(path, header_row=1)
+    sheet = _mixed_pool_sheet_name(path)
+    _, headers, rows = load_sheet_rows(path, sheet_name=sheet, header_row=1)
     return rows
 
 
