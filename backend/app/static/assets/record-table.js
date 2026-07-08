@@ -54,8 +54,17 @@ window.RecordTable = (function () {
   }
 
   function resolveExcelKeys(items, excelKeys, hidden) {
+    const hide = hidden || new Set();
     if (excelKeys?.length) {
-      return excelKeys.filter((k) => k && !hidden.has(String(k).trim()));
+      const order = excelKeys.filter((k) => k && !hide.has(String(k).trim()));
+      const seen = new Set(order);
+      for (const k of collectExcelKeys(items, hidden)) {
+        if (!seen.has(k)) {
+          seen.add(k);
+          order.push(k);
+        }
+      }
+      return order;
     }
     return collectExcelKeys(items, hidden);
   }

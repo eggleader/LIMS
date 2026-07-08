@@ -286,6 +286,7 @@ class ImportFlowService:
             total_rows=len(selected),
             success_rows=0,
             failed_rows=0,
+            error_details={"columns": (meta or {}).get("columns") or []} or None,
         )
         db.add(log)
         await db.flush()
@@ -519,6 +520,7 @@ class ImportFlowService:
             total_rows=len(selected),
             success_rows=0,
             failed_rows=0,
+            error_details={"columns": (meta or {}).get("columns") or []} or None,
         )
         db.add(log)
         await db.flush()
@@ -777,6 +779,7 @@ class ImportFlowService:
             total_rows=len(selected),
             success_rows=0,
             failed_rows=0,
+            error_details={"columns": (meta or {}).get("columns") or []} or None,
         )
         db.add(log)
         await db.flush()

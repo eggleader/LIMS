@@ -27,7 +27,10 @@ async def flush_import_progress(
 ) -> None:
     log.success_rows = success
     log.failed_rows = failed
+    existing = log.error_details if isinstance(log.error_details, dict) else {}
     details: dict[str, Any] = {}
+    if existing.get("columns"):
+        details["columns"] = existing["columns"]
     if errors:
         details["errors"] = errors[-500:]
     if skipped_identical or skipped_conflict:

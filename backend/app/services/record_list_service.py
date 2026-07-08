@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Select, and_, exists, func, not_, or_, select
@@ -19,6 +20,8 @@ from app.services.record_presenter import (
     serialize_zblims_list,
 )
 from app.services.submitted_at_util import stats_time_column
+
+_STATIC_TEMPLATES = Path(__file__).resolve().parents[1] / "static/templates"
 
 
 def _apply_year_filter(stmt: Select, model, year: int | None) -> Select:
@@ -86,6 +89,103 @@ def _ordered_excel_keys(
             seen.add(ks)
             order.append(ks)
     return order
+
+
+def _append_unique_columns(order: list[str], cols: list[str] | None, *, hidden: frozenset[str]) -> None:
+    seen = set(order)
+    for c in cols or []:
+        ks = str(c).strip()
+        if not ks or ks in hidden or ks in seen:
+            continue
+        seen.add(ks)
+        order.append(ks)
+
+
+async def _columns_from_import_logs(
+    db: AsyncSession,
+    module: str,
+    *,
+    limit: int = 12,
+) -> list[str]:
+    logs = await db.execute(
+        select(ImportLog.error_details)
+        .where(ImportLog.module == module)
+        .order_by(ImportLog.created_at.desc())
+        .limit(limit)
+    )
+    for details in logs.scalars().all():
+        if isinstance(details, dict) and details.get("columns"):
+            cols = [str(c).strip() for c in details["columns"] if c and str(c).strip()]
+            if cols:
+                return cols
+    return []
+
+
+def _template_brms_columns() -> list[str]:
+    from app.importers.brms_bgi import BrmsBgiImporter
+
+    imp = BrmsBgiImporter()
+    order: list[str] = []
+    seen: set[str] = set()
+    paths = [
+        _STATIC_TEMPLATES / "华大送样表格（模版）.xlsx",
+        Path("/data/LIMS/example/华大送样表格-模板.xlsx"),
+        Path("/data/LIMS/example/华大送样表格-模板（核酸）.xlsx"),
+    ]
+    for path in paths:
+        if not path.exists():
+            continue
+        for c in imp.parse(path).columns:
+            ks = str(c).strip()
+            if ks and ks not in seen:
+                seen.add(ks)
+                order.append(ks)
+    return order
+
+
+def _template_zblims_columns() -> list[str]:
+    from app.importers.extraction_qc import ExtractionQcImporter
+
+    path = _STATIC_TEMPLATES / "SPRT-提取质检-模板.xlsx"
+    if not path.exists():
+        path = Path("/data/LIMS/example/SPRT260427005-提取质检-蚊48.xlsx")
+    if not path.exists():
+        return []
+    return [c for c in ExtractionQcImporter().parse(path).columns if c]
+
+
+def _template_dcs_columns() -> list[str]:
+    from app.importers.sequencing_bgi import BgiSequencingImporter
+
+    path = _STATIC_TEMPLATES / "DCSLIMS-测序数据-模板.xlsx"
+    if not path.exists():
+        path = Path("/data/LIMS/example/DCSLIMS-测序数据-20260428-W260330025-厦大.xlsx")
+    if not path.exists():
+        return []
+    return [c for c in BgiSequencingImporter().parse(path).columns if c]
+
+
+async def _resolve_excel_column_keys(
+    db: AsyncSession,
+    allowed_ids: list[str] | None,
+    *,
+    module: str,
+    model,
+    hidden: frozenset[str],
+    template_fn,
+    scan_limit: int = 400,
+) -> list[str]:
+    order: list[str] = await _columns_from_import_logs(db, module)
+    if not order:
+        order = template_fn()
+    stmt = select(model.raw).order_by(model.entered_at.desc())
+    stmt = filter_stmt_by_projects(stmt, model, allowed_ids)
+    r = await db.execute(stmt.limit(scan_limit))
+    rows = [row[0] for row in r.all()]
+    if not order:
+        return _ordered_excel_keys(rows, hidden=hidden)
+    _append_unique_columns(order, _ordered_excel_keys(rows, hidden=hidden), hidden=hidden)
+    return [c for c in order if c not in hidden]
 
 
 DCS_SORT: dict[str, Any] = {
@@ -384,11 +484,15 @@ async def list_dcslims(
 async def brms_excel_column_keys(
     db: AsyncSession, allowed_ids: list[str] | None, scan_limit: int = 400
 ) -> list[str]:
-    stmt = select(BrmsSample.raw).order_by(BrmsSample.entered_at.desc())
-    stmt = filter_stmt_by_projects(stmt, BrmsSample, allowed_ids)
-    r = await db.execute(stmt.limit(scan_limit))
-    rows = [row[0] for row in r.all()]
-    return _ordered_excel_keys(rows, hidden=_HIDDEN_BRMS_EXCEL)
+    return await _resolve_excel_column_keys(
+        db,
+        allowed_ids,
+        module="BRMS",
+        model=BrmsSample,
+        hidden=_HIDDEN_BRMS_EXCEL,
+        template_fn=_template_brms_columns,
+        scan_limit=scan_limit,
+    )
 
 
 def _brms_base_stmt(allowed_ids: list[str] | None, filters: dict[str, list[str]] | None) -> Select:
@@ -443,21 +547,29 @@ async def facet_brms(
 async def zblims_excel_column_keys(
     db: AsyncSession, allowed_ids: list[str] | None, scan_limit: int = 400
 ) -> list[str]:
-    stmt = select(ZblimsExtraction.raw).order_by(ZblimsExtraction.entered_at.desc())
-    stmt = filter_stmt_by_projects(stmt, ZblimsExtraction, allowed_ids)
-    r = await db.execute(stmt.limit(scan_limit))
-    rows = [row[0] for row in r.all()]
-    return _ordered_excel_keys(rows)
+    return await _resolve_excel_column_keys(
+        db,
+        allowed_ids,
+        module="ZBLIMS",
+        model=ZblimsExtraction,
+        hidden=frozenset(),
+        template_fn=_template_zblims_columns,
+        scan_limit=scan_limit,
+    )
 
 
 async def dcs_excel_column_keys(
     db: AsyncSession, allowed_ids: list[str] | None, scan_limit: int = 400
 ) -> list[str]:
-    stmt = select(DcslimsSequencingRun.raw).order_by(DcslimsSequencingRun.entered_at.desc())
-    stmt = filter_stmt_by_projects(stmt, DcslimsSequencingRun, allowed_ids)
-    r = await db.execute(stmt.limit(scan_limit))
-    rows = [row[0] for row in r.all()]
-    return _ordered_excel_keys(rows)
+    return await _resolve_excel_column_keys(
+        db,
+        allowed_ids,
+        module="DCSLIMS",
+        model=DcslimsSequencingRun,
+        hidden=frozenset(),
+        template_fn=_template_dcs_columns,
+        scan_limit=scan_limit,
+    )
 
 
 async def facet_zblims(
