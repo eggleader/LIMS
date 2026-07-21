@@ -15,6 +15,7 @@ class ImportPreviewResponse(BaseModel):
     total_rows: int
     valid_rows: int
     duplicate_summary: dict[str, int] | None = None
+    import_plan: dict[str, Any] | None = None
     preview_id: str | None = None
     truncated: bool = False
     preview_ui_limit: int | None = None

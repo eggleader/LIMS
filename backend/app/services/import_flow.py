@@ -1044,6 +1044,10 @@ class ImportFlowService:
             "total_rows": len(parsed.rows),
             "valid_rows": sum(1 for r in out_rows if not r.get("_errors")),
             "skipped_not_in_brms": skipped,
+            "import_plan": compute_import_plan(
+                out_rows,
+                lambda r: bool(r.get("_selected", True)) and not (r.get("_errors") or []),
+            ),
         }
         return package_preview_response(payload)
 

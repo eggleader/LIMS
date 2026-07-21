@@ -668,15 +668,15 @@ const App = {
 
     const previewTruncated = computed(() => !!mod.preview?.truncated);
     const importPreviewTab = ref('new');
+    /** 截断预览时：界面行初始「将导入」计数，用于相对服务端全量 import_plan 做增量修正 */
+    const previewBaseline = ref(null);
 
-    const liveImportPlan = computed(() => {
-      if (!mod.preview?.rows?.length && !mod.preview?.duplicate_summary) return null;
-      const rows = mod.preview?.rows || [];
+    function countWillImportStats(rows) {
       let will = 0;
       let willN = 0;
       let willR = 0;
       let unresolved = 0;
-      for (const row of rows) {
+      for (const row of rows || []) {
         if (row._dup_status === 'conflict' && !row._dup_action) unresolved += 1;
         if (!importRowWillImport(row)) continue;
         will += 1;
@@ -685,15 +685,54 @@ const App = {
           else willR += 1;
         }
       }
+      return { will, willN, willR, unresolved, displayCount: (rows || []).length };
+    }
+
+    const liveImportPlan = computed(() => {
+      if (!mod.preview?.rows?.length && !mod.preview?.duplicate_summary && !mod.preview?.import_plan) {
+        return null;
+      }
+      const rows = mod.preview?.rows || [];
+      const live = countWillImportStats(rows);
       const dup = mod.preview?.duplicate_summary || {};
       const base = mod.preview?.import_plan || {};
+      // 截断时：全量 will = 服务端计划 - 界面初始量 + 界面当前量（未展示行沿用服务端勾选）
+      let will = live.will;
+      let willN = live.willN;
+      let willR = live.willR;
+      let unresolved = live.unresolved;
+      const baseline = previewBaseline.value;
+      if (
+        mod.preview?.truncated
+        && baseline
+        && typeof base.will_import === 'number'
+      ) {
+        will = Math.max(0, (base.will_import - baseline.will) + live.will);
+        if (typeof base.will_import_nucleic === 'number') {
+          willN = Math.max(0, (base.will_import_nucleic - baseline.willN) + live.willN);
+        }
+        if (typeof base.will_import_raw === 'number') {
+          willR = Math.max(0, (base.will_import_raw - baseline.willR) + live.willR);
+        }
+        if (typeof base.unresolved_conflict === 'number') {
+          unresolved = Math.max(
+            0,
+            (base.unresolved_conflict - baseline.unresolved) + live.unresolved,
+          );
+        }
+      } else if (!mod.preview?.truncated && typeof base.will_import === 'number' && !rows.length) {
+        will = base.will_import;
+        willN = base.will_import_nucleic ?? 0;
+        willR = base.will_import_raw ?? 0;
+        unresolved = base.unresolved_conflict ?? 0;
+      }
       return {
         ...base,
         new: dup.new ?? base.new ?? 0,
         identical: dup.identical ?? base.identical ?? 0,
         conflict: dup.conflict ?? base.conflict ?? 0,
-        total: mod.preview?.total_rows ?? dup.total ?? 0,
-        actionable: mod.preview?.actionable_row_count ?? rows.length,
+        total: mod.preview?.total_rows ?? dup.total ?? base.total ?? 0,
+        actionable: mod.preview?.actionable_row_count ?? base.actionable ?? rows.length,
         skipped_identical_preview: mod.preview?.skipped_identical_preview ?? dup.identical ?? 0,
         will_import: will,
         will_import_nucleic: willN,
@@ -1413,6 +1452,7 @@ const App = {
       mod.submittedAt = null;
       mod.manualOpen = false;
       mod.manualRow = {};
+      previewBaseline.value = null;
     }
 
     function openUpload() {
@@ -1448,31 +1488,37 @@ const App = {
       if (!mod.file || !apiPrefix.value) return;
       mod.loading = true;
       mod.preview = null;
+      mod.previewId = null;
       mod.commitResult = null;
+      previewBaseline.value = null;
       try {
         const fd = new FormData();
         fd.append('file', mod.file, mod.file.name);
         mod.preview = await api(apiPrefix.value + '/import/preview', { method: 'POST', body: fd });
         mod.previewId = mod.preview.preview_id || null;
+        previewBaseline.value = countWillImportStats(mod.preview.rows || []);
         syncSubmittedAtFromPreview();
         const dup = mod.preview.duplicate_summary || {};
         const skipped = mod.preview.skipped_identical_preview ?? dup.identical ?? 0;
         const actionable = mod.preview.actionable_row_count ?? (mod.preview.rows?.length || 0);
+        const willImport = mod.preview.import_plan?.will_import
+          ?? countWillImportStats(mod.preview.rows || []).will;
         let tip = `预览：文件共 ${mod.preview.total_rows} 行`;
         if (mod.preview.skipped_not_in_brms) tip += `，${mod.preview.skipped_not_in_brms} 行不在 BRMS 已跳过`;
         if (mod.preview.skipped_identical_preview ?? dup.identical) {
-          const skipped = mod.preview.skipped_identical_preview ?? dup.identical ?? 0;
-          if (skipped) tip += `，${skipped} 行与库内完全相同已自动跳过`;
+          const skippedN = mod.preview.skipped_identical_preview ?? dup.identical ?? 0;
+          if (skippedN) tip += `，${skippedN} 行与库内完全相同已自动跳过`;
         }
         if (page.value !== 'labexp' && !isMixedPoolImport.value) {
           tip += `，待处理 ${actionable} 行（新增 ${dup.new ?? 0} · 有差异 ${dup.conflict ?? 0}）`;
+          tip += `，本次将录入 ${willImport} 行`;
         } else if (isMixedPoolImport.value) {
           tip += `，可登记 ${mod.preview.valid_rows ?? actionable} 行混样关系`;
         } else {
           tip += `，可导入 ${mod.preview.valid_rows ?? actionable} 行`;
         }
         if (mod.preview.truncated && actionable > (mod.preview.display_row_count || 0)) {
-          tip += `；下表最多展示 ${mod.preview.preview_ui_limit || 500} 行，提交时将合并全部待处理行`;
+          tip += `；下表展示 ${mod.preview.display_row_count || 0}/${actionable} 行（差异优先），提交按全部待处理行计`;
         }
         importPreviewTab.value = (dup.conflict ?? 0) > 0 && (dup.new ?? 0) === 0 ? 'conflict' : 'new';
         ElementPlus.ElMessage.success(tip);
@@ -2876,7 +2922,7 @@ const App = {
 
           <el-card v-if="mod.preview" header="导入预览（确认前可修改）" style="margin-bottom:12px">
             <el-alert :closable="false" type="info" style="margin-bottom:12px"
-              :title="'文件: ' + (mod.preview.file_name||'—') + ' · 共 ' + mod.preview.total_rows + ' 行 · 待处理 ' + (mod.preview.actionable_row_count||mod.preview.rows.length) + ' 行 · 本次将录入 ' + selectedPreviewCount + ' 行'"
+              :title="'文件: ' + (mod.preview.file_name||'—') + ' · 共 ' + mod.preview.total_rows + ' 行 · 待处理 ' + (mod.preview.actionable_row_count||mod.preview.rows.length) + ' 行 · 本次将录入 ' + selectedPreviewCount + ' 行' + (previewTruncated ? (' · 表中显示 ' + (mod.preview.display_row_count||mod.preview.rows.length) + ' 行') : '')"
             />
             <el-alert v-if="page==='labexp' && mod.preview.skipped_not_in_brms" :closable="false" type="warning" style="margin-bottom:12px"
               :title="'有 ' + mod.preview.skipped_not_in_brms + ' 行客户样本名不在 BRMS 或项目不匹配，已在下表标红，默认不导入'"
@@ -2893,7 +2939,7 @@ const App = {
               <span v-if="brmsPerRowSubmitted" style="font-size:12px">样本类型为 DNA / RNA / 核酸 的记为核酸，其余为非核酸</span>
             </el-alert>
             <el-alert v-if="previewTruncated && mod.preview.actionable_row_count > mod.preview.display_row_count" :closable="false" type="warning" style="margin-bottom:12px"
-              :title="'待处理行较多：下表最多展示 ' + (mod.preview.preview_ui_limit||500) + ' 行，确认导入将按服务端暂存的全部待处理行执行（界面勾选会同步合并）。'"
+              :title="'待处理共 ' + mod.preview.actionable_row_count + ' 行，下表展示前 ' + (mod.preview.display_row_count||mod.preview.preview_ui_limit||500) + ' 行（差异优先）。确认导入将按全部待处理行执行（本次将录入 ' + selectedPreviewCount + ' 行）；界面勾选仅影响已展示行。'"
             />
             <el-alert v-if="importDupSummary && (importDupSummary.new || importDupSummary.conflict)"
               :closable="false" :type="importDupSummary.unresolved ? 'warning' : 'success'" style="margin-bottom:12px">

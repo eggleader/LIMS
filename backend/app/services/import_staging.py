@@ -67,7 +67,7 @@ def drop_staged_preview(preview_id: str | None) -> None:
 
 
 def package_preview_response(payload: dict[str, Any]) -> dict[str, Any]:
-    """完全相同行不进入前端表格；全量仍暂存供提交合并。"""
+    """完全相同行不进入前端表格；全量仍暂存供提交合并。优先展示差异行。"""
     all_rows = payload.get("rows") or []
     identical, actionable = partition_import_rows(all_rows)
     total = len(all_rows)
@@ -76,9 +76,14 @@ def package_preview_response(payload: dict[str, Any]) -> dict[str, Any]:
     preview_id = stage_import_preview(full_payload)
     truncated = preview_id is not None
 
-    display_rows = actionable
-    if len(actionable) > PREVIEW_UI_LIMIT:
-        display_rows = actionable[:PREVIEW_UI_LIMIT]
+    # 差异行优先展示，便于用户先处理；其余（新增等）跟在后面
+    conflicts = [r for r in actionable if r.get("_dup_status") == "conflict"]
+    others = [r for r in actionable if r.get("_dup_status") != "conflict"]
+    ordered_actionable = conflicts + others
+
+    display_rows = ordered_actionable
+    if len(ordered_actionable) > PREVIEW_UI_LIMIT:
+        display_rows = ordered_actionable[:PREVIEW_UI_LIMIT]
 
     return {
         **{k: v for k, v in payload.items() if k != "rows"},
