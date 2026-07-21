@@ -370,7 +370,9 @@ class DcslimsService:
                 delivery_status=status,
                 project_code=row.get("项目编号"),
                 project_name=row.get("项目名称"),
-                platform=row.get("测序平台"),
+                platform=str(row.get("测序平台")).strip()
+                if row.get("测序平台") is not None
+                else None,
                 seq_type=row.get("测序类型"),
                 q30_percent=_to_float(row.get(">Q30%(total)")),
                 raw_data_gb=_to_float(row.get("BaseNum")),

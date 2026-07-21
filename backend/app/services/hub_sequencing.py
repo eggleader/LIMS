@@ -22,16 +22,20 @@ def _filter_projects(stmt, model, allowed_ids: list[str] | None):
 DELIVERED = "已交付"
 
 
-def _dcs_matches_brms(brms_ids: set[str], brms_names: set[str]):
-    """DCS 与 BRMS 关联：优先 brms_sample_id，其次样品名称。"""
-    conds = []
-    if brms_ids:
-        conds.append(DcslimsSequencingRun.brms_sample_id.in_(brms_ids))
-    if brms_names:
-        conds.append(DcslimsSequencingRun.sample_name.in_(brms_names))
-    if not conds:
-        return False
-    return or_(*conds)
+def _scoped_brms_select(
+    allowed_ids: list[str] | None,
+    project_id: str | None,
+    start: datetime | None,
+    end: datetime | None,
+):
+    """与统计窗口一致的 BRMS 子集（用于子查询，避免 IN 列表超 PostgreSQL 参数上限）。"""
+    stmt = select(BrmsSample.id, BrmsSample.sample_name)
+    if start is not None and end is not None:
+        brms_t = stats_time_column(BrmsSample.submitted_at, BrmsSample.entered_at)
+        stmt = stmt.where(brms_t >= start, brms_t < end)
+    if project_id:
+        stmt = stmt.where(BrmsSample.project_id == project_id)
+    return _filter_projects(stmt, BrmsSample, allowed_ids)
 
 
 async def compute_sequencing_progress(
@@ -45,13 +49,7 @@ async def compute_sequencing_progress(
     在送样时间窗口内的 BRMS 样本中，统计测序完成情况（start/end 均为 None 表示全部）。
     DCS 记录不按送样时间再筛一遍（测序录入时间往往晚于 BRMS 送样日）。
     """
-    brms_stmt = select(BrmsSample.id, BrmsSample.sample_name)
-    if start is not None and end is not None:
-        brms_t = stats_time_column(BrmsSample.submitted_at, BrmsSample.entered_at)
-        brms_stmt = brms_stmt.where(brms_t >= start, brms_t < end)
-    if project_id:
-        brms_stmt = brms_stmt.where(BrmsSample.project_id == project_id)
-    brms_stmt = _filter_projects(brms_stmt, BrmsSample, allowed_ids)
+    brms_stmt = _scoped_brms_select(allowed_ids, project_id, start, end)
     brms_rows = (await db.execute(brms_stmt)).all()
 
     if not brms_rows:
@@ -63,9 +61,15 @@ async def compute_sequencing_progress(
             "items": [],
         }
 
-    brms_ids = {row[0] for row in brms_rows if row[0]}
-    brms_names = {str(row[1]).strip() for row in brms_rows if row[1]}
-    match = _dcs_matches_brms(brms_ids, brms_names)
+    # 用子查询匹配，避免把数万个 id/name 展成绑定参数（asyncpg 上限 32767）
+    brms_id_sq = _scoped_brms_select(allowed_ids, project_id, start, end).with_only_columns(BrmsSample.id)
+    brms_name_sq = _scoped_brms_select(allowed_ids, project_id, start, end).with_only_columns(
+        BrmsSample.sample_name
+    )
+    match = or_(
+        DcslimsSequencingRun.brms_sample_id.in_(brms_id_sq),
+        DcslimsSequencingRun.sample_name.in_(brms_name_sq),
+    )
 
     dcs_base = select(
         DcslimsSequencingRun.brms_sample_id,

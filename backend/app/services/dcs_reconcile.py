@@ -91,7 +91,8 @@ def row_to_compare_dict(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def entity_to_compare_dict(entity: DcslimsSequencingRun) -> dict[str, Any]:
-    return {fn: _normalize(fn, _field_from_entity(entity, fn)) for fn in {f for _, f in COMPARE_FIELDS}}
+    # COMPARE_FIELDS 为 (field_en, label_cn)；必须用英文字段名作 key，与 row_to_compare_dict 对齐
+    return {fn: _normalize(fn, _field_from_entity(entity, fn)) for fn, _ in COMPARE_FIELDS}
 
 
 def _values_equal(field: str, a: Any, b: Any) -> bool:
