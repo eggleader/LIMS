@@ -1340,27 +1340,85 @@ const App = {
 
       const chartTitle = {
         left: 'center',
-        top: 6,
+        top: 4,
         textStyle: { fontSize: 14, fontWeight: 600 },
-        padding: [0, 0, 12, 0],
+        padding: [0, 0, 4, 0],
       };
-      /** 饼图：加大标题↔图、图↔底部图例间距，减轻标签挤压 */
+      /**
+       * 扇区标签优先落在左右两侧，并限制上下范围，避免拉得过高/过低。
+       * topPad / bottomPad：相对绘图区上下的安全边距（含标题、图例）。
+       */
+      function pieSidePreferLabelLayout(topPad = 34, bottomPad = 28) {
+        return (params) => {
+          const host = params.rect;
+          if (!host || !params.labelRect) return null;
+          const midX = host.x + host.width / 2;
+          const labelMidX = params.labelRect.x + params.labelRect.width / 2;
+          const preferLeft = labelMidX < midX;
+          const h = params.labelRect.height || 14;
+          const w = params.labelRect.width || 40;
+          const topBound = host.y + topPad;
+          const bottomBound = host.y + host.height - bottomPad;
+          let y = params.labelRect.y;
+          if (y < topBound) y = topBound;
+          if (y + h > bottomBound) y = Math.max(topBound, bottomBound - h);
+
+          const gap = 10;
+          let x = preferLeft
+            ? Math.min(params.labelRect.x, midX - w - gap)
+            : Math.max(params.labelRect.x, midX + gap);
+          x = Math.max(host.x + 2, Math.min(x, host.x + host.width - w - 2));
+
+          let points = params.labelLinePoints;
+          if (points && points.length >= 3) {
+            points = points.map((p) => (Array.isArray(p) ? p.slice() : p));
+            const anchorY = y + h / 2;
+            points[2][0] = preferLeft ? x + w : x;
+            points[2][1] = anchorY;
+            // 折线拐点压在垂直安全带内，减少上下拉伸
+            points[1][1] = Math.max(topBound + 4, Math.min(points[1][1], bottomBound - 4));
+            // 拐点略向外侧，标签更贴两侧
+            const outerX = preferLeft
+              ? Math.min(points[1][0], midX - 16)
+              : Math.max(points[1][0], midX + 16);
+            points[1][0] = outerX;
+          }
+          return {
+            x,
+            y,
+            align: preferLeft ? 'right' : 'left',
+            verticalAlign: 'middle',
+            labelLinePoints: points,
+          };
+        };
+      }
+      /** 饼图略放大占用横向空间；标签走两侧安全区 */
       const pieLayout = {
-        radius: ['32%', '52%'],
-        center: ['50%', '48%'],
+        // % 相对容器较短边的一半；加大外径减少左右留白
+        radius: ['42%', '72%'],
+        center: ['50%', '52%'],
         avoidLabelOverlap: true,
+        minShowLabelAngle: 3,
         label: {
           formatter: '{b}\n{d}%',
           fontSize: 11,
           lineHeight: 14,
+          distanceToLabelLine: 4,
         },
-        labelLine: { length: 14, length2: 10 },
-        labelLayout: { hideOverlap: true },
+        // 引导线偏短，减少上下方向拉扯
+        labelLine: { length: 8, length2: 6, smooth: 0.2 },
+        labelLayout: pieSidePreferLabelLayout(36, 30),
+      };
+      const pieWithLegendLayout = {
+        ...pieLayout,
+        center: ['50%', '48%'],
+        radius: ['38%', '66%'],
+        labelLayout: pieSidePreferLabelLayout(36, 44),
       };
       const pieLegendBottom = {
-        bottom: 10,
-        itemGap: 14,
-        padding: [8, 0, 0, 0],
+        bottom: 6,
+        itemGap: 16,
+        padding: [4, 8, 0, 8],
       };
 
       function initChart(inst, ref, reinit) {
@@ -1379,7 +1437,7 @@ const App = {
           title: { ...chartTitle, text: `三模块数量趋势（${a.range_label || '全部年份'}）` },
           tooltip: { trigger: 'axis' },
           legend: { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], ...pieLegendBottom },
-          grid: { left: 48, right: 20, top: 52, bottom: 56 },
+          grid: { left: 48, right: 20, top: 44, bottom: 52 },
           xAxis: { type: 'category', data: (a.timeline || []).map((t) => t.label) },
           yAxis: { type: 'value', minInterval: 1 },
           series: [
@@ -1404,7 +1462,7 @@ const App = {
             ...pieLegendBottom,
             selected: { ...proportionModuleLegend },
           },
-          grid: { left: 0, right: 0, top: 0, bottom: 52, height: 0 },
+          grid: { left: 0, right: 0, top: 0, bottom: 40, height: 0 },
           xAxis: { show: false, type: 'category', data: [''] },
           yAxis: { show: false, type: 'value' },
           series: [
@@ -1445,10 +1503,7 @@ const App = {
               id: 'projectPie',
               type: 'pie',
               z: 10,
-              ...pieLayout,
-              // 有底部图例时略上移中心，加大图与 legend 间距
-              center: ['50%', '46%'],
-              radius: ['30%', '48%'],
+              ...pieWithLegendLayout,
               data: pieData.length ? pieData : projectPiePlaceholder(),
             },
           ],
@@ -1462,7 +1517,7 @@ const App = {
         classChart?.setOption({
           title: { ...chartTitle, text: '按物种纲统计（BRMS）' },
           tooltip: { trigger: 'axis' },
-          grid: { left: 52, right: 16, top: 52, bottom: 68 },
+          grid: { left: 52, right: 16, top: 44, bottom: 68 },
           xAxis: {
             type: 'category',
             data: classData.map((d) => d.name),
@@ -1482,7 +1537,6 @@ const App = {
           series: [{
             type: 'pie',
             ...pieLayout,
-            center: ['50%', '54%'],
             data: provData.length ? provData : [{ name: 'unknown', value: 1, itemStyle: { color: '#ddd' } }],
             label: { ...pieLayout.label, formatter: '{b}\n{c}' },
           }],
@@ -1503,7 +1557,6 @@ const App = {
           series: [{
             type: 'pie',
             ...pieLayout,
-            center: ['50%', '54%'],
             data: kindData.length ? kindData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
             label: { ...pieLayout.label, formatter: '{b}\n{c}' },
           }],
@@ -1538,15 +1591,15 @@ const App = {
               ? `完成率 ${((done / total) * 100).toFixed(1)}%`
               : '暂无 BRMS 样本',
             subtextStyle: { fontSize: 12, color: '#666' },
-            itemGap: 8,
+            itemGap: 4,
           },
           tooltip: { trigger: 'item', formatter: '{b}: {c} 样本 ({d}%)' },
           series: [{
             type: 'pie',
             ...pieLayout,
-            // 有副标题，中心略下移，避免标题/副标题与扇区标签重叠
-            center: ['50%', '56%'],
-            radius: ['30%', '48%'],
+            center: ['50%', '54%'],
+            radius: ['40%', '68%'],
+            labelLayout: pieSidePreferLabelLayout(48, 28),
             data: seqData.length ? seqData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
             label: { ...pieLayout.label, formatter: '{b}\n{c}' },
           }],
