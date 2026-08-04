@@ -13,6 +13,7 @@ from app.db import get_db
 from app.models import BrmsSample, DcslimsSequencingRun, Project, User, ZblimsExtraction
 from app.services.hub_geo import aggregate_brms_host_geo, aggregate_sample_kind
 from app.services.hub_dcs_volume import compute_dcs_data_volume
+from app.services.dcs_delivery_time import count_dcs_delivery_time_coverage
 from app.services.hub_sequencing import compute_sequencing_progress
 from app.services.project_service import period_bounds
 from app.services.hub_lookup import hub_lookup, hub_search_suggestions
@@ -346,6 +347,11 @@ async def _hub_analytics_data(
         "range_end": end.isoformat() if end else None,
         "range_label": range_label,
         "stats_by": "submitted_at",
+        "stats_time_basis": {
+            "brms": "送样时间",
+            "zblims": "送样时间",
+            "dcslims": "交付时间（缺失回退上传时间）",
+        },
         "available_years": stats_meta["years"],
         "recommended_year": rec_year,
         "year_hint": year_hint,
@@ -441,6 +447,7 @@ async def hub_stats(
     pending_z = (await db.execute(_count(ZblimsExtraction, link_pending=True))).scalar() or 0
     pending_d = (await db.execute(_count(DcslimsSequencingRun, link_pending=True))).scalar() or 0
     dcs_data_volume = await compute_dcs_data_volume(db, allowed_ids, project_id, start, end)
+    dcs_delivery_coverage = await count_dcs_delivery_time_coverage(db, allowed_ids, project_id)
     return {
         "brms_samples": brms,
         "zblims_extractions": zbl,
@@ -448,6 +455,7 @@ async def hub_stats(
         "pending_zblims_links": pending_z,
         "pending_dcslims_links": pending_d,
         "dcs_data_volume": dcs_data_volume,
+        "dcs_delivery_time": dcs_delivery_coverage,
         "range_label": range_label,
         "period": period,
         "year": None if all_years else _parse_year_int(year),
@@ -458,5 +466,10 @@ async def hub_stats(
         "count_basis": {
             "zblims": "derivative_code",
             "dcslims": "production_sample_id",
+        },
+        "stats_time_basis": {
+            "brms": "送样时间",
+            "zblims": "送样时间",
+            "dcslims": "交付时间（缺失回退上传时间）",
         },
     }

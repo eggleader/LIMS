@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload
 
 from app.models import BrmsSample, DcslimsSequencingRun, ImportLog, User, ZblimsExtraction
 from app.services.dcs_record_sync import merge_dcs_excel_fields
+from app.services.submitted_at_util import extract_dcs_delivery_at
 
 LIFECYCLE_LABELS = {"in_stock": "在库", "extraction": "提取", "sequencing": "测序"}
 
@@ -282,6 +283,10 @@ async def serialize_dcslims_list(db: AsyncSession, rows: list[DcslimsSequencingR
                 "raw_data_gb": x.raw_data_gb,
                 "link_status": x.link_status,
                 "excel_fields": excel,
+                "delivery_time_missing": extract_dcs_delivery_at(
+                    x.raw if isinstance(x.raw, dict) else None
+                )
+                is None,
                 **_meta_block(
                     entry_mode=up.get("entry_mode") or "批量上传",
                     uploaded_by_name=up.get("uploaded_by_name"),

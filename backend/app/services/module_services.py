@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.importers.brms_bgi import BrmsBgiImporter
-from app.services.submitted_at_util import normalize_collection_date
+from app.services.submitted_at_util import normalize_collection_date, resolve_dcs_submitted_at
 from app.importers.extraction_qc import ExtractionQcImporter
 from app.importers.registry import get_parser
 from app.importers.sequencing_bgi import BgiSequencingImporter
@@ -354,6 +354,7 @@ class DcslimsService:
                 errors.append({"row": idx, "message": f"BRMS 中无样本: {name}", "link_error": True})
                 continue
             run_index = await self._next_run_index(db, sample.id if sample else None, name)
+            row_submitted, _ = resolve_dcs_submitted_at(row, entered_at)
             run = DcslimsSequencingRun(
                 run_uid=run_uid,
                 brms_sample_id=sample.id if sample else None,
@@ -379,6 +380,7 @@ class DcslimsService:
                 link_status=link_status,
                 project_id=project_id,
                 import_log_id=log.id,
+                submitted_at=row_submitted,
                 entered_at=entered_at,
                 raw=row,
             )

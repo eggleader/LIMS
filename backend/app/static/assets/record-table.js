@@ -87,6 +87,15 @@ window.RecordTable = (function () {
     { prop: 'updated_at', label: '最近修改', width: 155, fmt: dtFmt },
   ];
 
+  const DCS_TAIL_META = [
+    { prop: 'project_name', label: '归属项目', width: 110 },
+    { prop: 'submitted_at', label: '交付时间', width: 110, fmt: dateFmt },
+    { prop: 'entered_at', label: '录入时间', width: 155, fmt: dtFmt },
+    { prop: 'entry_mode', label: '来源', width: 100 },
+    { prop: 'uploaded_by_name', label: '上传人员', width: 100 },
+    { prop: 'updated_at', label: '最近修改', width: 155, fmt: dtFmt },
+  ];
+
   const ZBLIMS_SYS_AFTER_EXCEL = [
     { prop: 'batch_no', label: '批次', width: 90 },
     { prop: 'concentration', label: '浓度', width: 80 },
@@ -181,7 +190,7 @@ window.RecordTable = (function () {
       DCS_SYS_AFTER_EXCEL,
       new Set(['delivery_status']),
     );
-    return [...lead, ...excel, ...sysAfter, ...TAIL_META];
+    return [...lead, ...excel, ...sysAfter, ...DCS_TAIL_META];
   }
 
   const INTERNAL_RECORD_ID_COL = {

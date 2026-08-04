@@ -37,7 +37,11 @@ from app.services.brms_reconcile import (
 )
 from app.services.lab_experiment_service import LabExperimentService
 from app.services.record_presenter import entry_mode_label
-from app.services.submitted_at_util import extract_submitted_at_from_shipping_meta, parse_submitted_at
+from app.services.submitted_at_util import (
+    extract_submitted_at_from_shipping_meta,
+    parse_submitted_at,
+    resolve_dcs_submitted_at,
+)
 from app.services.dcs_reconcile import apply_dcs_duplicate_info
 from app.services.import_prefetch import (
     load_brms_by_names,
@@ -682,6 +686,7 @@ class ImportFlowService:
             meta = {}
         out_rows = []
         valid = 0
+        missing_delivery = 0
         seen_uids: dict[str, str] = {}
         filtered_rows = [
             r for r in raw_rows if r.get("状态") not in settings.sequencing_skip_statuses
@@ -712,6 +717,9 @@ class ImportFlowService:
             if name_s and not sample:
                 errors.append(f"BRMS 无此样本: {name}")
             rid, rs, is_rt = _retest_info(row)
+            _sub, used_delivery = resolve_dcs_submitted_at(row, datetime.utcnow())
+            if not used_delivery:
+                missing_delivery += 1
             item = {
                 "_row_id": _row_id(),
                 "_selected": len(errors) == 0,
@@ -721,6 +729,7 @@ class ImportFlowService:
                 "_retest_sample_id": rid,
                 "_retest_status": rs,
                 "_run_uid": row_uid,
+                "_delivery_time_missing": not used_delivery,
                 **row,
             }
             if not errors:
@@ -729,6 +738,11 @@ class ImportFlowService:
                 valid += 1
             out_rows.append(item)
         import_plan = compute_import_plan(out_rows, brms_row_will_import)
+        meta = {
+            **(meta or {}),
+            "stats_time_basis": "交付时间",
+            "missing_delivery_time": missing_delivery,
+        }
         payload = {
             "module": "DCSLIMS",
             "file_name": fname,
@@ -737,6 +751,7 @@ class ImportFlowService:
             "rows": out_rows,
             "total_rows": len(out_rows),
             "valid_rows": valid,
+            "missing_delivery_time": missing_delivery,
             "duplicate_summary": summarize_duplicates(out_rows),
             "import_plan": import_plan,
         }
@@ -836,6 +851,7 @@ class ImportFlowService:
             existing_run = dcs_map.get(run_uid)
             is_overwrite = dup_status == "conflict" and dup_action == "overwrite"
             rid, rs, is_rt = _retest_info(row)
+            row_submitted, _used_delivery = resolve_dcs_submitted_at(row, entered_at)
             try:
                 if is_overwrite and existing_run:
                     run = existing_run
@@ -863,6 +879,7 @@ class ImportFlowService:
                     run.raw = row
                     run.import_log_id = log.id
                     run.project_id = project.id
+                    run.submitted_at = row_submitted
                     action = "update"
                     summary = "覆盖更新"
                 else:
@@ -894,7 +911,7 @@ class ImportFlowService:
                         link_status="linked" if sample else "pending",
                         project_id=project.id,
                         import_log_id=log.id,
-                        submitted_at=submitted_at,
+                        submitted_at=row_submitted,
                         entered_at=entered_at,
                         raw=row,
                     )

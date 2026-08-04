@@ -70,10 +70,12 @@ const IMPORT_TEMPLATES = {
       '第 1 行为表头，第 2 行为示例（可不删）；工作表「测序数据」；「填写说明」可保留。',
       '列名与华大导出一致，请勿自行删减列。',
       '样品名称 = BRMS 客户样本名称；状态「终止」不计入生产样品统计。',
+      '统计时间取表格「交付时间」；缺失或无法解析时回退为本批上传时间。',
     ],
     fields: [
       { name: '样品名称', required: true, note: '关联 BRMS' },
       { name: '生产样品编号', required: false, note: '统计去重键；同编号可多行测序' },
+      { name: '交付时间', required: false, note: '首页/列表统计时间；缺失则用上传时间' },
       { name: '状态', required: false, note: '已交付 / 终止 / 进行中 / 待交付' },
       { name: '数据文件名称', required: false, note: '下机 FASTQ 前缀等' },
       { name: '文库号 / Barcode / 加测状态 / 任务单号 / Q30 等', required: false, note: '模版保留华大导出全部列' },
@@ -153,7 +155,7 @@ const RECORD_COLS = {
     { prop: 'raw_data_gb', label: '数据量', width: 80 },
     { prop: 'project_code', label: '项目编号', width: 100 },
     { prop: 'project_name', label: '归属项目', width: 110 },
-    { prop: 'submitted_at', label: '送样时间', width: 110, fmt: (v) => (v ? v.replace('T', ' ').slice(0, 10) : '—') },
+    { prop: 'submitted_at', label: '交付时间', width: 110, fmt: (v) => (v ? v.replace('T', ' ').slice(0, 10) : '—') },
     { prop: 'entered_at', label: '录入时间', width: 160, fmt: (v) => (v ? v.replace('T', ' ').slice(0, 19) : '—') },
     { prop: 'link_status', label: '关联', width: 80 },
     { prop: 'run_uid', label: '唯一键', minWidth: 120, showOverflowTooltip: true },
@@ -1311,6 +1313,14 @@ const App = {
     const hubAnalyticsRangeLabel = computed(() => analytics.value?.range_label || '全部年份');
 
     const dcsDataVolume = computed(() => hubStats.value?.dcs_data_volume || null);
+    const dcsDeliveryMissingHint = computed(() => {
+      const c = hubStats.value?.dcs_delivery_time;
+      if (!c || !c.missing_delivery) return '';
+      return (
+        `DCSLIMS 有 ${c.missing_delivery.toLocaleString('zh-CN')} / ${c.total_rows.toLocaleString('zh-CN')} 条` +
+        `缺少有效「交付时间」（空值或无法解析，如仅写年份），统计已回退为上传时间；有交付时间 ${c.with_delivery.toLocaleString('zh-CN')} 条。`
+      );
+    });
 
     function fmtHubNum(n) {
       if (n == null || n === '') return '—';
@@ -1343,7 +1353,7 @@ const App = {
       if (barChartRef.value) {
         barChart = initChart(barChart, barChartRef, forceReinit);
         barChart?.setOption({
-          title: { ...chartTitle, text: `三模块送样趋势（${a.range_label || '全部年份'}）` },
+          title: { ...chartTitle, text: `三模块数量趋势（${a.range_label || '全部年份'}）` },
           tooltip: { trigger: 'axis' },
           legend: { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], bottom: 4 },
           grid: { left: 48, right: 20, top: 44, bottom: 52 },
@@ -2013,6 +2023,7 @@ const App = {
         }
       }
       const needBatchSubmitted = page.value !== 'labexp'
+        && page.value !== 'dcslims'
         && !isMixedPoolImport.value
         && !(page.value === 'brms' && brmsPerRowSubmitted.value);
       if (needBatchSubmitted && !mod.submittedAt) {
@@ -2335,7 +2346,7 @@ const App = {
       };
       for (const [k, v] of Object.entries(row.excel_fields || {})) push(k, v);
       push('归属项目', row.project_name);
-      push('送样时间', row.submitted_at ? String(row.submitted_at).slice(0, 10) : '');
+      push((recordDetail.module || page.value) === 'dcslims' ? '交付时间' : '送样时间', row.submitted_at ? String(row.submitted_at).slice(0, 10) : '');
       push('录入时间', row.entered_at);
       push('来源', row.entry_mode);
       push('上传人员', row.uploaded_by_name);
@@ -2519,7 +2530,7 @@ const App = {
       importTemplateConfig, templateDownloadHref, IMPORT_TEMPLATES,
       hubStats, hubStatsMeta, hubDashboardLoading, hubFilter, modFilter,
       HUB_YEAR_ALL, hubFilterAllYears, hubAnalyticsRangeLabel, onModFilterChange, resetModFilter,
-      dcsDataVolume, fmtHubNum,
+      dcsDataVolume, dcsDeliveryMissingHint, fmtHubNum,
       analytics, analyticsYearHint, projects, importProject, loadProjects, createProject,
       hubSampleName, hubData, hubLoading, loadHubSample, openHubLookup, loadAnalytics,
       searchNames, nameSuggestions, hubSearchItems,
@@ -2646,9 +2657,10 @@ const App = {
               <el-option v-for="m in 12" :key="m" :label="m+'月'" :value="m" />
             </el-select>
             <el-button type="primary" size="small" @click="loadAnalytics">刷新统计</el-button>
-            <span style="color:#64748b;font-size:12px;margin-left:8px">统计卡片与图表随项目/送样时间筛选同步更新（当前：{{ hubAnalyticsRangeLabel }}）</span>
+            <span style="color:#64748b;font-size:12px;margin-left:8px">卡片与图表随筛选更新；BRMS/ZBLIMS 按送样时间，DCSLIMS 按交付时间（缺则上传时间）。当前：{{ hubAnalyticsRangeLabel }}</span>
           </div>
           <el-alert v-if="analyticsYearHint" :title="analyticsYearHint" type="warning" show-icon :closable="false" style="margin-bottom:12px" />
+          <el-alert v-if="dcsDeliveryMissingHint" :title="dcsDeliveryMissingHint" type="info" show-icon :closable="false" style="margin-bottom:12px" />
           <el-row :gutter="12" class="stat-cards-row" style="margin-bottom:16px">
             <el-col :span="4"><el-card class="stat-card brms"><div class="num">{{ hubStats.brms_samples||0 }}</div><div class="lbl">BRMS 样本<div class="lbl-sub">{{ hubStats.range_label || hubAnalyticsRangeLabel }}</div></div></el-card></el-col>
             <el-col :span="4"><el-card class="stat-card zblims"><div class="num">{{ hubStats.zblims_extractions||0 }}</div><div class="lbl">ZBLIMS 核酸份数<div class="lbl-sub">{{ hubStats.range_label || hubAnalyticsRangeLabel }}</div></div></el-card></el-col>
@@ -3484,11 +3496,14 @@ const App = {
             <div v-else-if="isMixedPoolImport" class="import-project-bar" style="margin-top:12px">
               <span style="color:#888;font-size:12px">混样登记按表格「归属项目」列匹配系统项目；无需选择本批次归属项目或送样时间。</span>
             </div>
-            <div v-if="page!=='labexp' && !isMixedPoolImport && !(page==='brms' && brmsPerRowSubmitted)" class="import-project-bar" style="margin-top:12px">
+            <div v-if="page!=='labexp' && page!=='dcslims' && !isMixedPoolImport && !(page==='brms' && brmsPerRowSubmitted)" class="import-project-bar" style="margin-top:12px">
               <span style="font-weight:600;margin-right:8px">送样时间 <span style="color:#f56c6c">*</span></span>
               <el-date-picker v-model="mod.submittedAt" type="date" value-format="YYYY-MM-DD"
                 placeholder="本批次送样日期" style="width:180px" />
               <span style="color:#888;font-size:12px;margin-left:10px">BRMS 华大表可自动识别「送样日期」；枢纽首页按送样时间统计</span>
+            </div>
+            <div v-else-if="page==='dcslims'" class="import-project-bar" style="margin-top:12px">
+              <span style="color:#888;font-size:12px">DCSLIMS 统计时间取表格「交付时间」列；缺失或无法解析时回退为上传时间，无需再选批次送样日期。</span>
             </div>
             <div v-else-if="page==='brms'" class="import-project-bar" style="margin-top:12px">
               <span style="color:#888;font-size:12px">本表每行含「送样时间」列，按行录入；支持 2026/1/1、2026-01-01、2026年1月1日 等格式，无法识别则不允许导入</span>
@@ -3501,6 +3516,9 @@ const App = {
             />
             <el-alert v-if="page==='labexp' && mod.preview.skipped_not_in_brms" :closable="false" type="warning" style="margin-bottom:12px"
               :title="'有 ' + mod.preview.skipped_not_in_brms + ' 行客户样本名不在 BRMS 或项目不匹配，已在下表标红，默认不导入'"
+            />
+            <el-alert v-if="page==='dcslims' && mod.preview.missing_delivery_time" :closable="false" type="warning" style="margin-bottom:12px"
+              :title="'本批有 ' + mod.preview.missing_delivery_time + ' 行缺少有效「交付时间」，入库后将按上传时间参与统计'"
             />
             <el-alert v-if="mod.preview.skipped_identical_preview" :closable="false" type="info" style="margin-bottom:12px"
               :title="'已自动跳过 ' + mod.preview.skipped_identical_preview + ' 行与库内完全相同的记录（不在下表展示）'"

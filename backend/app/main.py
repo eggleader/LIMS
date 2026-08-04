@@ -36,8 +36,16 @@ async def lifespan(app: FastAPI):
         await ensure_default_users(db)
         await ensure_default_grants(db)
         await db.commit()
+        from app.services.dcs_delivery_time import backfill_dcs_submitted_from_delivery
         from app.services.species_class_seed import seed_species_class_from_brms
 
+        bf = await backfill_dcs_submitted_from_delivery(db)
+        if bf.get("updated"):
+            print(
+                f"[lims] DCS submitted_at 已按交付时间回填: "
+                f"updated={bf['updated']} delivery={bf['from_delivery']} "
+                f"fallback_upload={bf['from_upload_fallback']}"
+            )
         await seed_species_class_from_brms(db, overwrite=False)
         await db.commit()
         if settings.auto_seed and await needs_seed(db):

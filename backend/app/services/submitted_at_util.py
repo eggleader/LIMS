@@ -156,8 +156,45 @@ def extract_submitted_at_from_shipping_meta(meta: dict[str, Any] | None) -> date
 
 
 def stats_time_column(model_attr_submitted: InstrumentedAttribute, model_attr_entered: InstrumentedAttribute):
-    """统计筛选：优先送样时间，历史数据回退录入时间。"""
+    """统计筛选：优先送样/交付时间（submitted_at），历史数据回退录入时间。"""
     return func.coalesce(model_attr_submitted, model_attr_entered)
+
+
+def extract_dcs_delivery_at(row: dict[str, Any] | None) -> datetime | None:
+    """从 DCS 行（Excel/raw）解析「交付时间」；仅年份等无法识别的值视为缺失。"""
+    if not isinstance(row, dict):
+        return None
+    raw = row.get("交付时间")
+    if raw is None:
+        return None
+    if isinstance(raw, str) and not raw.strip():
+        return None
+    parsed = parse_submitted_at(raw)
+    if not parsed:
+        return None
+    # 仅年份（如 2025）会被 parse 失败；若误解析为当年 1 月 1 日且原文过短则仍视为无效
+    if isinstance(raw, (int, float)) and float(raw) < 10000:
+        return None
+    if isinstance(raw, str):
+        s = raw.strip()
+        if s.isdigit() and len(s) <= 4:
+            return None
+    return parsed
+
+
+def resolve_dcs_submitted_at(
+    row: dict[str, Any] | None,
+    entered_at: datetime | None,
+) -> tuple[datetime, bool]:
+    """
+    DCS 统计时间：优先表格「交付时间」，缺失则回退上传/录入时间。
+    返回 (submitted_at, used_delivery_time)。
+    """
+    delivery = extract_dcs_delivery_at(row)
+    if delivery is not None:
+        return delivery, True
+    fallback = entered_at or datetime.utcnow()
+    return fallback, False
 
 
 def sql_year_label(column, dialect_name: str):
