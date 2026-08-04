@@ -1345,44 +1345,72 @@ const App = {
         padding: [0, 0, 4, 0],
       };
       /**
-       * 扇区标签优先落在左右两侧，并限制上下范围，避免拉得过高/过低。
-       * topPad / bottomPad：相对绘图区上下的安全边距（含标题、图例）。
+       * 标签布局：
+       * - 远离容器左右边缘（内收）
+       * - 左右扇区引导线长；上下扇区引导线短
+       * - 上下位置限制在标题/图例安全带内
        */
-      function pieSidePreferLabelLayout(topPad = 34, bottomPad = 28) {
+      function pieAdaptiveLabelLayout(topPad = 34, bottomPad = 28) {
         return (params) => {
           const host = params.rect;
           if (!host || !params.labelRect) return null;
           const midX = host.x + host.width / 2;
-          const labelMidX = params.labelRect.x + params.labelRect.width / 2;
-          const preferLeft = labelMidX < midX;
+          const midY = host.y + host.height / 2;
           const h = params.labelRect.height || 14;
           const w = params.labelRect.width || 40;
           const topBound = host.y + topPad;
           const bottomBound = host.y + host.height - bottomPad;
-          let y = params.labelRect.y;
+          const edgePad = 24;
+
+          let points = params.labelLinePoints;
+          if (!points || points.length < 3) return null;
+          points = points.map((p) => (Array.isArray(p) ? p.slice() : p));
+
+          const sx = points[0][0];
+          const sy = points[0][1];
+          const dx = sx - midX;
+          const dy = sy - midY;
+          const dist = Math.hypot(dx, dy) || 1;
+          const ux = dx / dist;
+          const uy = dy / dist;
+          // 更偏左右还是上下
+          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.9;
+          const preferLeft = dx < 0;
+
+          // 左右引导线长，上下引导线短
+          const len1 = isSide ? 32 : 6;
+          const len2 = isSide ? 20 : 4;
+
+          let elbowX = sx + ux * len1;
+          let elbowY = sy + uy * len1;
+          elbowY = Math.max(topBound + 2, Math.min(elbowY, bottomBound - 2));
+          // 上下扇区：拐点不要横向甩太远
+          if (!isSide) {
+            elbowX = sx + ux * len1;
+          }
+          points[1][0] = elbowX;
+          points[1][1] = elbowY;
+
+          const horiz = (preferLeft ? -1 : 1) * len2;
+          let endX = elbowX + horiz;
+          let endY = elbowY;
+
+          let x = preferLeft ? endX - w : endX;
+          let y = endY - h / 2;
+
+          // 标签远离左右两侧边缘
+          x = Math.max(host.x + edgePad, Math.min(x, host.x + host.width - edgePad - w));
+          // 上下不要过高/过低
           if (y < topBound) y = topBound;
           if (y + h > bottomBound) y = Math.max(topBound, bottomBound - h);
 
-          const gap = 10;
-          let x = preferLeft
-            ? Math.min(params.labelRect.x, midX - w - gap)
-            : Math.max(params.labelRect.x, midX + gap);
-          x = Math.max(host.x + 2, Math.min(x, host.x + host.width - w - 2));
+          endX = preferLeft ? x + w : x;
+          endY = y + h / 2;
+          points[2][0] = endX;
+          points[2][1] = endY;
+          // 第二段尽量水平，避免上下甩线
+          points[1][1] = endY;
 
-          let points = params.labelLinePoints;
-          if (points && points.length >= 3) {
-            points = points.map((p) => (Array.isArray(p) ? p.slice() : p));
-            const anchorY = y + h / 2;
-            points[2][0] = preferLeft ? x + w : x;
-            points[2][1] = anchorY;
-            // 折线拐点压在垂直安全带内，减少上下拉伸
-            points[1][1] = Math.max(topBound + 4, Math.min(points[1][1], bottomBound - 4));
-            // 拐点略向外侧，标签更贴两侧
-            const outerX = preferLeft
-              ? Math.min(points[1][0], midX - 16)
-              : Math.max(points[1][0], midX + 16);
-            points[1][0] = outerX;
-          }
           return {
             x,
             y,
@@ -1392,10 +1420,9 @@ const App = {
           };
         };
       }
-      /** 饼图略放大占用横向空间；标签走两侧安全区 */
+      /** 饼图略放大；标签内收，左右长线 / 上下短线 */
       const pieLayout = {
-        // % 相对容器较短边的一半；加大外径减少左右留白
-        radius: ['42%', '72%'],
+        radius: ['40%', '68%'],
         center: ['50%', '52%'],
         avoidLabelOverlap: true,
         minShowLabelAngle: 3,
@@ -1403,17 +1430,16 @@ const App = {
           formatter: '{b}\n{d}%',
           fontSize: 11,
           lineHeight: 14,
-          distanceToLabelLine: 4,
+          distanceToLabelLine: 3,
         },
-        // 引导线偏短，减少上下方向拉扯
-        labelLine: { length: 8, length2: 6, smooth: 0.2 },
-        labelLayout: pieSidePreferLabelLayout(36, 30),
+        labelLine: { length: 20, length2: 12, smooth: 0.15 },
+        labelLayout: pieAdaptiveLabelLayout(36, 30),
       };
       const pieWithLegendLayout = {
         ...pieLayout,
         center: ['50%', '48%'],
-        radius: ['38%', '66%'],
-        labelLayout: pieSidePreferLabelLayout(36, 44),
+        radius: ['36%', '62%'],
+        labelLayout: pieAdaptiveLabelLayout(36, 44),
       };
       const pieLegendBottom = {
         bottom: 6,
@@ -1599,7 +1625,7 @@ const App = {
             ...pieLayout,
             center: ['50%', '54%'],
             radius: ['40%', '68%'],
-            labelLayout: pieSidePreferLabelLayout(48, 28),
+            labelLayout: pieAdaptiveLabelLayout(48, 28),
             data: seqData.length ? seqData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
             label: { ...pieLayout.label, formatter: '{b}\n{c}' },
           }],
