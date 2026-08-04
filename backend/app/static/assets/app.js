@@ -1351,8 +1351,8 @@ const App = {
       }
 
       /**
-       * 按「整张卡片画布」宽高定位标签到左右预留空白（不是饼图自身包围盒）。
-       * 左右扇区引导线长，上下扇区短径向后再水平拉到侧栏。
+       * 标签略向左右空白延伸：落在饼外缘与卡片边之间（约 35% 空隙处），
+       * 不贴边、不挤饼，避免文字被裁切。
        */
       function makePieSideGutterLabelLayout(chart, topPad = 36, bottomPad = 28) {
         return (params) => {
@@ -1364,7 +1364,7 @@ const App = {
           const midX = chartW / 2;
           const midY = chartH / 2;
           const h = params.labelRect.height || 14;
-          const w = Math.min(params.labelRect.width || 40, chartW * 0.42);
+          const w = Math.min(params.labelRect.width || 40, chartW * 0.34);
           const points = params.labelLinePoints.map((p) => (Array.isArray(p) ? p.slice() : p));
           const sx = points[0][0];
           const sy = points[0][1];
@@ -1378,14 +1378,29 @@ const App = {
           const topBound = topPad;
           const bottomBound = chartH - bottomPad;
 
-          // 径向段：左右长、上下短；终点再水平拉到卡片左右空白
-          const len1 = isSide ? 20 : 6;
+          const len1 = isSide ? 14 : 6;
           const elbowX = sx + ux * len1;
           let elbowY = sy + uy * len1;
           elbowY = Math.max(topBound + 2, Math.min(elbowY, bottomBound - 2));
 
-          const sidePad = 8;
-          let x = preferLeft ? sidePad : chartW - sidePad - w;
+          const pieOuterR = (Math.min(chartW, chartH) / 2) * 0.62;
+          const edgePad = 16;
+          const gapFromPie = 10;
+          let x;
+          if (preferLeft) {
+            const zoneRight = midX - pieOuterR - gapFromPie;
+            const zoneLeft = edgePad;
+            const slack = zoneRight - zoneLeft - w;
+            x = slack > 0 ? zoneLeft + slack * 0.35 : zoneRight - w;
+            x = Math.max(edgePad, Math.min(x, zoneRight - w));
+          } else {
+            const zoneLeft = midX + pieOuterR + gapFromPie;
+            const zoneRight = chartW - edgePad;
+            const slack = zoneRight - zoneLeft - w;
+            x = slack > 0 ? zoneLeft + slack * 0.35 : zoneLeft;
+            x = Math.max(zoneLeft, Math.min(x, zoneRight - w));
+          }
+
           let y = elbowY - h / 2;
           if (y < topBound) y = topBound;
           if (y + h > bottomBound) y = Math.max(topBound, bottomBound - h);
