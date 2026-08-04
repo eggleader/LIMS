@@ -1378,7 +1378,7 @@ const App = {
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
           legend: {
             data: ['BRMS', 'ZBLIMS', 'DCSLIMS'],
-            bottom: 4,
+            bottom: 6,
             selected: { ...proportionModuleLegend },
           },
           grid: { left: 0, right: 0, top: 0, bottom: 40, height: 0 },
@@ -1422,8 +1422,9 @@ const App = {
               id: 'projectPie',
               type: 'pie',
               z: 10,
-              radius: ['36%', '58%'],
-              center: ['50%', '52%'],
+              // 略上移并略缩小，给底部 legend 留出空隙，避免与扇区标签重叠
+              radius: ['34%', '54%'],
+              center: ['50%', '46%'],
               data: pieData.length ? pieData : projectPiePlaceholder(),
               label: { formatter: '{b} {d}%' },
             },
