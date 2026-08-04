@@ -1340,17 +1340,15 @@ const App = {
 
       const chartTitle = {
         left: 'center',
-        top: 4,
+        top: 2,
         textStyle: { fontSize: 14, fontWeight: 600 },
-        padding: [0, 0, 4, 0],
+        padding: [0, 0, 2, 0],
       };
       /**
-       * 标签布局：
-       * - 远离容器左右边缘（内收）
-       * - 左右扇区引导线长；上下扇区引导线短
-       * - 上下位置限制在标题/图例安全带内
+       * 标签：左右扇区引导线长、上下短；不把饼图挤小。
+       * 标签可用饼外两侧空隙，但不要紧贴容器最边缘。
        */
-      function pieAdaptiveLabelLayout(topPad = 34, bottomPad = 28) {
+      function pieAdaptiveLabelLayout(topPad = 28, bottomPad = 22) {
         return (params) => {
           const host = params.rect;
           if (!host || !params.labelRect) return null;
@@ -1360,7 +1358,7 @@ const App = {
           const w = params.labelRect.width || 40;
           const topBound = host.y + topPad;
           const bottomBound = host.y + host.height - bottomPad;
-          const edgePad = 24;
+          const edgePad = 6;
 
           let points = params.labelLinePoints;
           if (!points || points.length < 3) return null;
@@ -1373,21 +1371,16 @@ const App = {
           const dist = Math.hypot(dx, dy) || 1;
           const ux = dx / dist;
           const uy = dy / dist;
-          // 更偏左右还是上下
-          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.9;
+          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.85;
           const preferLeft = dx < 0;
 
-          // 左右引导线长，上下引导线短
-          const len1 = isSide ? 32 : 6;
-          const len2 = isSide ? 20 : 4;
+          // 左右长、上下短
+          const len1 = isSide ? 36 : 5;
+          const len2 = isSide ? 22 : 3;
 
           let elbowX = sx + ux * len1;
           let elbowY = sy + uy * len1;
           elbowY = Math.max(topBound + 2, Math.min(elbowY, bottomBound - 2));
-          // 上下扇区：拐点不要横向甩太远
-          if (!isSide) {
-            elbowX = sx + ux * len1;
-          }
           points[1][0] = elbowX;
           points[1][1] = elbowY;
 
@@ -1398,9 +1391,7 @@ const App = {
           let x = preferLeft ? endX - w : endX;
           let y = endY - h / 2;
 
-          // 标签远离左右两侧边缘
           x = Math.max(host.x + edgePad, Math.min(x, host.x + host.width - edgePad - w));
-          // 上下不要过高/过低
           if (y < topBound) y = topBound;
           if (y + h > bottomBound) y = Math.max(topBound, bottomBound - h);
 
@@ -1408,7 +1399,6 @@ const App = {
           endY = y + h / 2;
           points[2][0] = endX;
           points[2][1] = endY;
-          // 第二段尽量水平，避免上下甩线
           points[1][1] = endY;
 
           return {
@@ -1420,26 +1410,26 @@ const App = {
           };
         };
       }
-      /** 饼图略放大；标签内收，左右长线 / 上下短线 */
+      /** 饼图尽量铺满绘图区（对齐第一列柱状图的空间利用率） */
       const pieLayout = {
-        radius: ['40%', '68%'],
+        radius: ['52%', '88%'],
         center: ['50%', '52%'],
         avoidLabelOverlap: true,
-        minShowLabelAngle: 3,
+        minShowLabelAngle: 2,
         label: {
           formatter: '{b}\n{d}%',
           fontSize: 11,
           lineHeight: 14,
-          distanceToLabelLine: 3,
+          distanceToLabelLine: 2,
         },
-        labelLine: { length: 20, length2: 12, smooth: 0.15 },
-        labelLayout: pieAdaptiveLabelLayout(36, 30),
+        labelLine: { length: 24, length2: 14, smooth: 0.1 },
+        labelLayout: pieAdaptiveLabelLayout(30, 24),
       };
       const pieWithLegendLayout = {
         ...pieLayout,
-        center: ['50%', '48%'],
-        radius: ['36%', '62%'],
-        labelLayout: pieAdaptiveLabelLayout(36, 44),
+        center: ['50%', '47%'],
+        radius: ['48%', '82%'],
+        labelLayout: pieAdaptiveLabelLayout(30, 40),
       };
       const pieLegendBottom = {
         bottom: 6,
@@ -1624,8 +1614,8 @@ const App = {
             type: 'pie',
             ...pieLayout,
             center: ['50%', '54%'],
-            radius: ['40%', '68%'],
-            labelLayout: pieAdaptiveLabelLayout(48, 28),
+            radius: ['50%', '86%'],
+            labelLayout: pieAdaptiveLabelLayout(44, 22),
             data: seqData.length ? seqData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
             label: { ...pieLayout.label, formatter: '{b}\n{c}' },
           }],
