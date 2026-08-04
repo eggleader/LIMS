@@ -928,22 +928,29 @@ const App = {
       return q.toString();
     }
 
-    function statsTotalsQuery() {
+    /** 顶部统计卡片与图表共用同一套筛选参数。 */
+    function hubFilterQuery(includeTime = true) {
       const q = new URLSearchParams();
       if (hubFilter.project_id) q.set('project_id', hubFilter.project_id);
+      if (includeTime) {
+        q.set('period', hubFilter.period);
+        q.set('year', hubFilter.year === HUB_YEAR_ALL ? 'all' : String(hubFilter.year));
+        if (hubFilter.period === 'month' && hubFilter.year !== HUB_YEAR_ALL) {
+          q.set('month', String(hubFilter.month));
+        }
+      }
       const s = q.toString();
       return s ? '?' + s : '';
     }
 
     async function loadHubStatsMeta() {
       try {
-        const q = statsTotalsQuery();
-        hubStatsMeta.value = await api('/api/hub/stats-meta' + q);
+        hubStatsMeta.value = await api('/api/hub/stats-meta' + hubFilterQuery(false));
       } catch (_) {}
     }
 
     async function loadHubStats() {
-      hubStats.value = await api('/api/hub/stats' + statsTotalsQuery());
+      hubStats.value = await api('/api/hub/stats' + hubFilterQuery(true));
     }
 
     function disposeCharts() {
@@ -2361,14 +2368,14 @@ const App = {
               <el-option v-for="m in 12" :key="m" :label="m+'月'" :value="m" />
             </el-select>
             <el-button type="primary" size="small" @click="loadAnalytics">刷新统计</el-button>
-            <span style="color:#64748b;font-size:12px;margin-left:8px">默认不限项目/年份（库内全部）；图表可按送样时间筛选</span>
+            <span style="color:#64748b;font-size:12px;margin-left:8px">统计卡片与图表随项目/送样时间筛选同步更新（当前：{{ hubAnalyticsRangeLabel }}）</span>
           </div>
           <el-alert v-if="analyticsYearHint" :title="analyticsYearHint" type="warning" show-icon :closable="false" style="margin-bottom:12px" />
           <el-row :gutter="12" class="stat-cards-row" style="margin-bottom:16px">
-            <el-col :span="4"><el-card class="stat-card brms"><div class="num">{{ hubStats.brms_samples||0 }}</div><div class="lbl">BRMS 样本（库内总量）</div></el-card></el-col>
-            <el-col :span="4"><el-card class="stat-card zblims"><div class="num">{{ hubStats.zblims_extractions||0 }}</div><div class="lbl">ZBLIMS 核酸份数</div></el-card></el-col>
-            <el-col :span="4"><el-card class="stat-card dcslims"><div class="num">{{ hubStats.dcslims_runs||0 }}</div><div class="lbl">DCSLIMS 生产样品</div></el-card></el-col>
-            <el-col :span="4"><el-card class="stat-card pending"><div class="num">{{ (hubStats.pending_zblims_links||0)+(hubStats.pending_dcslims_links||0) }}</div><div class="lbl">待关联（库内）</div></el-card></el-col>
+            <el-col :span="4"><el-card class="stat-card brms"><div class="num">{{ hubStats.brms_samples||0 }}</div><div class="lbl">BRMS 样本<div class="lbl-sub">{{ hubStats.range_label || hubAnalyticsRangeLabel }}</div></div></el-card></el-col>
+            <el-col :span="4"><el-card class="stat-card zblims"><div class="num">{{ hubStats.zblims_extractions||0 }}</div><div class="lbl">ZBLIMS 核酸份数<div class="lbl-sub">{{ hubStats.range_label || hubAnalyticsRangeLabel }}</div></div></el-card></el-col>
+            <el-col :span="4"><el-card class="stat-card dcslims"><div class="num">{{ hubStats.dcslims_runs||0 }}</div><div class="lbl">DCSLIMS 生产样品<div class="lbl-sub">{{ hubStats.range_label || hubAnalyticsRangeLabel }}</div></div></el-card></el-col>
+            <el-col :span="4"><el-card class="stat-card pending"><div class="num">{{ (hubStats.pending_zblims_links||0)+(hubStats.pending_dcslims_links||0) }}</div><div class="lbl">待关联<div class="lbl-sub">{{ hubStats.range_label || hubAnalyticsRangeLabel }}</div></div></el-card></el-col>
             <el-col :span="4">
               <el-card class="stat-card dcs-base">
                 <div class="num">{{ fmtHubNum(dcsDataVolume?.sam_base_num?.total) }}</div>

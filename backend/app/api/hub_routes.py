@@ -395,31 +395,39 @@ async def hub_stats_meta_api(
 @router.get("/stats")
 async def hub_stats(
     project_id: str | None = None,
-    period: str | None = None,
-    year: int | None = None,
+    period: str = "year",
+    year: str = Query("all", description="统计年份，all 表示不限年份"),
     month: int | None = None,
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
     allowed_ids: list[str] | None = Depends(get_allowed_project_ids),
 ):
+    """顶部统计卡片：与 /analytics 使用相同的项目与送样时间筛选。"""
     if project_id and allowed_ids is not None and project_id not in allowed_ids:
         raise HTTPException(403, "无权查看该项目统计")
 
-    if period and year:
-        data = await _hub_analytics_data(db, allowed_ids, project_id, period, year, month)
-        return {
-            "brms_samples": data["totals"]["brms"],
-            "zblims_extractions": data["totals"]["zblims"],
-            "dcslims_runs": data["totals"]["dcslims"],
-            "pending_zblims_links": 0,
-            "pending_dcslims_links": 0,
-            "filtered": True,
-        }
+    now = datetime.utcnow()
+    all_years = _is_all_years(year)
+    if all_years:
+        start, end = None, None
+        range_label = "全部年份"
+    else:
+        y = _parse_year_int(year)
+        m = month or now.month
+        start, end = period_bounds(
+            period if period in ("year", "month") else "year",
+            y,
+            m if period == "month" else None,
+        )
+        range_label = f"{y}年{m}月" if period == "month" else f"{y}年"
 
     def _count(model, link_pending: bool = False):
         stmt = select(func.count()).select_from(model)
         if project_id:
             stmt = stmt.where(model.project_id == project_id)
+        if start is not None and end is not None:
+            tcol = stats_time_column(model.submitted_at, model.entered_at)
+            stmt = stmt.where(tcol >= start, tcol < end)
         if model is BrmsSample:
             stmt = apply_brms_stats_scope(stmt)
         stmt = filter_stmt_by_projects(stmt, model, allowed_ids)
@@ -428,11 +436,11 @@ async def hub_stats(
         return stmt
 
     brms = (await db.execute(_count(BrmsSample))).scalar() or 0
-    zbl = await count_zblims_derivatives(db, allowed_ids, project_id)
-    dcs = await count_dcs_production_samples(db, allowed_ids, project_id)
+    zbl = await count_zblims_derivatives(db, allowed_ids, project_id, start, end)
+    dcs = await count_dcs_production_samples(db, allowed_ids, project_id, start, end)
     pending_z = (await db.execute(_count(ZblimsExtraction, link_pending=True))).scalar() or 0
     pending_d = (await db.execute(_count(DcslimsSequencingRun, link_pending=True))).scalar() or 0
-    dcs_data_volume = await compute_dcs_data_volume(db, allowed_ids, project_id)
+    dcs_data_volume = await compute_dcs_data_volume(db, allowed_ids, project_id, start, end)
     return {
         "brms_samples": brms,
         "zblims_extractions": zbl,
@@ -440,6 +448,13 @@ async def hub_stats(
         "pending_zblims_links": pending_z,
         "pending_dcslims_links": pending_d,
         "dcs_data_volume": dcs_data_volume,
+        "range_label": range_label,
+        "period": period,
+        "year": None if all_years else _parse_year_int(year),
+        "all_years": all_years,
+        "month": (month or now.month) if period == "month" and not all_years else None,
+        "project_id": project_id,
+        "filtered": (not all_years) or bool(project_id),
         "count_basis": {
             "zblims": "derivative_code",
             "dcslims": "production_sample_id",
