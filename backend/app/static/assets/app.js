@@ -1425,7 +1425,7 @@ const App = {
               radius: ['36%', '58%'],
               center: ['50%', '52%'],
               data: pieData.length ? pieData : projectPiePlaceholder(),
-              label: { formatter: '{b}\n{d}%' },
+              label: { formatter: '{b} {d}%' },
             },
           ],
         });
@@ -1460,7 +1460,7 @@ const App = {
             radius: ['36%', '62%'],
             center: ['50%', '54%'],
             data: provData.length ? provData : [{ name: 'unknown', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{c}' },
+            label: { formatter: '{b} {c}' },
           }],
         });
         provinceChart?.resize();
@@ -1481,7 +1481,7 @@ const App = {
             radius: ['36%', '62%'],
             center: ['50%', '54%'],
             data: kindData.length ? kindData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{c}' },
+            label: { formatter: '{b} {c}' },
           }],
         });
         kindChart?.resize();
@@ -1521,7 +1521,7 @@ const App = {
             radius: ['36%', '62%'],
             center: ['50%', '56%'],
             data: seqData.length ? seqData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{c}' },
+            label: { formatter: '{b} {c}' },
           }],
         });
         seqChart?.resize();
