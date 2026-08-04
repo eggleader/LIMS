@@ -29,6 +29,7 @@ class SampleGroup(BaseModel):
     container_type: str
     container_spec: str
     sample_type: str
+    seq_type: str = ""
     row_count: int
     matched_templates: list[TemplateInfo] = Field(default_factory=list)
 

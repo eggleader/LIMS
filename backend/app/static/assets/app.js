@@ -459,11 +459,13 @@ const App = {
     }
 
     function onConvFileChange(uploadFile) {
-      conv.file = uploadFile?.raw || null;
+      const raw = (uploadFile && (uploadFile.raw || uploadFile)) || null;
+      conv.file = raw instanceof File ? raw : (uploadFile?.raw || null);
       conv.analyze = null;
       conv.selectedTemplate = null;
       conv.result = null;
-      if (conv.mode === 'auto' && conv.file) analyzeConversionFile();
+      // 两种模式上传后都自动识别，避免「手动模式」上传后看起来像无法识别
+      if (conv.file) analyzeConversionFile();
     }
 
     function onConvFileRemove() {
@@ -486,20 +488,31 @@ const App = {
         const fd = new FormData();
         fd.append('file', conv.file);
         conv.analyze = await api('/api/conversion/analyze', { method: 'POST', body: fd });
+        const groups = conv.analyze.groups || [];
         const matched = conv.analyze.all_matched_templates || [];
+        // 手动模式：用识别结果回填容器筛选，便于对照
+        if (conv.mode === 'manual' && groups.length) {
+          const g0 = groups[0];
+          if (g0.container_type) conv.containerType = g0.container_type;
+          if (g0.container_spec) conv.containerSpec = g0.container_spec;
+          if (g0.sample_type) conv.sampleType = (g0.sample_type === 'DNA' || g0.sample_type === 'RNA') ? g0.sample_type : '组织';
+          await refreshManualTemplates();
+        }
         if (conv.analyze.no_template_match) {
           conv.selectedTemplate = null;
           ElementPlus.ElMessage.error(conv.analyze.contact_hint || '没有满足要求的入库模板，请联系管理员郭金旦');
+        } else if (groups.length === 1 && (groups[0].matched_templates || []).length === 1) {
+          conv.selectedTemplate = groups[0].matched_templates[0].file_name;
+          ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，已匹配模板：${templateLabel(groups[0].matched_templates[0])}`);
         } else if (matched.length === 1) {
           conv.selectedTemplate = matched[0].file_name;
-          ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，候选模板 ${matched.length} 个`);
-        } else if ((conv.analyze.groups || []).length === 1 && (conv.analyze.groups[0].matched_templates || []).length === 1) {
-          conv.selectedTemplate = conv.analyze.groups[0].matched_templates[0].file_name;
-          ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，候选模板 1 个`);
+          ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，已匹配模板：${templateLabel(matched[0])}`);
+        } else if (matched.length > 1) {
+          ElementPlus.ElMessage.warning(`识别到 ${conv.analyze.total_rows} 行，有 ${matched.length} 个候选模板，请点击选择其中一个再转换`);
         } else if ((conv.analyze.warnings || []).length) {
           ElementPlus.ElMessage.warning(conv.analyze.warnings[0]);
         } else {
-          ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，候选模板 ${matched.length} 个`);
+          ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行`);
         }
       } catch (e) {
         conv.analyze = null;
@@ -2962,22 +2975,36 @@ const App = {
                   style="margin-bottom:8px"
                 />
                 <h5 style="margin:12px 0 8px">样本分组与候选模板</h5>
+                <el-alert
+                  v-if="(conv.analyze.all_matched_templates||[]).length > 1 && !conv.selectedTemplate"
+                  type="warning"
+                  :closable="false"
+                  show-icon
+                  style="margin-bottom:10px"
+                  title="请点击下方候选模板进行确认（可多选一）"
+                />
                 <el-table :data="conv.analyze.groups || []" size="small" border style="margin-bottom:12px">
-                  <el-table-column prop="container_type" label="容器类型" width="110" />
-                  <el-table-column prop="container_spec" label="容器规格" width="100" />
-                  <el-table-column prop="sample_type" label="样本类型" width="100" />
-                  <el-table-column prop="row_count" label="行数" width="70" />
-                  <el-table-column label="候选模板">
+                  <el-table-column prop="container_type" label="容器类型" width="100" />
+                  <el-table-column prop="container_spec" label="容器规格" width="90" />
+                  <el-table-column prop="sample_type" label="样本类型" width="90" />
+                  <el-table-column prop="seq_type" label="测序类型" width="100" />
+                  <el-table-column prop="row_count" label="行数" width="64" />
+                  <el-table-column label="候选模板（点击选择）" min-width="280">
                     <template #default="{row}">
-                      <el-tag
-                        v-for="t in row.matched_templates"
-                        :key="t.file_name"
-                        :type="conv.selectedTemplate===t.file_name ? 'success' : 'info'"
-                        class="conv-tpl-tag"
-                        style="cursor:pointer;margin:2px"
-                        @click="selectConvTemplate(t.file_name)"
-                      >{{ templateLabel(t) }}</el-tag>
-                      <span v-if="!(row.matched_templates||[]).length" style="color:#f56c6c">无匹配</span>
+                      <div class="conv-tpl-list" style="gap:8px">
+                        <div
+                          v-for="t in row.matched_templates"
+                          :key="t.file_name"
+                          class="conv-tpl-row"
+                          :class="{ active: conv.selectedTemplate===t.file_name }"
+                          style="padding:8px 10px"
+                          @click="selectConvTemplate(t.file_name)"
+                        >
+                          <div class="conv-tpl-row-title">{{ templateLabel(t) }}</div>
+                          <div class="conv-tpl-row-meta">{{ t.file_name }}</div>
+                        </div>
+                      </div>
+                      <span v-if="!(row.matched_templates||[]).length" style="color:#f56c6c">无匹配 — 请联系管理员郭金旦</span>
                     </template>
                   </el-table-column>
                 </el-table>

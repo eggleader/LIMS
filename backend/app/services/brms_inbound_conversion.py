@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -34,6 +34,7 @@ SOURCE_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "样本容器类型": ("样本容器类型",),
     "样本容器规格": ("样本容器规格",),
     "载液": ("载液",),
+    "测序类型": ("测序类型",),
     "样本存储条件": ("样本存储条件",),
     "样本类型": ("样本类型",),
     "浓度": ("浓度(ng/ul)", "浓度(ng/μl)", "浓度(ng/μL)", "浓度"),
@@ -374,13 +375,41 @@ def filter_templates(
     return result
 
 
+def _prefer_by_seq_type(matched: list[TemplateMeta], seq_type: str | None) -> list[TemplateMeta]:
+    """按送样表「测序类型」收窄子类型，例如 宏基因组 → 宏基因组DNA。"""
+    hint = _normalize_text(seq_type)
+    if not hint or len(matched) <= 1:
+        return matched
+    # 关键词：送样测序类型 ↔ 模板子类型
+    rules = (
+        ("宏基因组", ("宏基因组",)),
+        ("转录组", ("RNA", "Total RNA", "转录")),
+        ("扩增", ("PCR", "扩增")),
+        ("PCR", ("PCR", "扩增")),
+    )
+    for key, needles in rules:
+        if key not in hint:
+            continue
+        preferred = [
+            t
+            for t in matched
+            if any(n.lower() in (t.sample_subtype or "").lower() or n.lower() in (t.sample_type or "").lower() for n in needles)
+        ]
+        if preferred:
+            return preferred
+    # 通用：测序类型文本出现在子类型中
+    soft = [t for t in matched if hint in (t.sample_subtype or "")]
+    return soft or matched
+
+
 def match_templates_for_row(
     container_type: str,
     container_spec: str,
     sample_type: str,
     host_species: str | None = None,
+    seq_type: str | None = None,
 ) -> list[TemplateMeta]:
-    """单行匹配：容器优先，再样本类型。"""
+    """单行匹配：容器优先，再样本类型，再测序类型/物种。"""
     # 第一优先级：容器类型 + 规格
     matched = filter_templates(
         container_type=container_type or None,
@@ -410,6 +439,9 @@ def match_templates_for_row(
             by_subtype = [t for t in matched if t.sample_subtype == st or st in t.sample_subtype]
             if by_subtype:
                 matched = by_subtype
+
+    # 第三：测序类型（如「宏基因组」优先宏基因组DNA模板）
+    matched = _prefer_by_seq_type(matched, seq_type)
 
     if host_species:
         sn = _normalize_text(host_species)
@@ -645,7 +677,14 @@ def analyze_source_file(path: Path) -> dict[str, Any]:
     all_matched: dict[str, TemplateMeta] = {}
     for (ct, cs, st), group_rows in groups_map.items():
         host = _normalize_text(_source_get(group_rows[0], "物种来源")) or None
-        matched = match_templates_for_row(ct, cs, st, host)
+        # 组内测序类型取众数，用于进一步收窄 DNA/RNA 子模板
+        seq_counter: Counter[str] = Counter()
+        for r in group_rows:
+            seq = _normalize_text(_source_get(r, "测序类型"))
+            if seq:
+                seq_counter[seq] += 1
+        seq_type = seq_counter.most_common(1)[0][0] if seq_counter else None
+        matched = match_templates_for_row(ct, cs, st, host, seq_type=seq_type)
         for t in matched:
             all_matched[t.file_name] = t
         if not matched:
@@ -657,6 +696,7 @@ def analyze_source_file(path: Path) -> dict[str, Any]:
                 "container_type": ct,
                 "container_spec": cs,
                 "sample_type": st,
+                "seq_type": seq_type or "",
                 "row_count": len(group_rows),
                 "matched_templates": [template_to_dict(t) for t in matched],
             }
