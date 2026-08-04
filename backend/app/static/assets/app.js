@@ -16,7 +16,7 @@ const IMPORT_TEMPLATES = {
       {
         label: 'BRMS模版',
         file: '华大送样表格（模版）.xlsx',
-        hint: '华大送样表；含一行示例，上传时自动跳过',
+        hint: '华大送样表（含寄件人地址、体积（ul））；含一行示例，上传时自动跳过',
       },
       {
         label: '混样登记模板',
@@ -409,6 +409,7 @@ const App = {
       options: { container_types: [], container_specs: [], sample_types: [] },
       filteredTemplates: [],
       filterLoading: false,
+      result: null,
     });
 
     function resetConversion() {
@@ -419,6 +420,16 @@ const App = {
       conv.analyze = null;
       conv.selectedTemplate = null;
       conv.filteredTemplates = [];
+      conv.result = null;
+    }
+
+    function downloadBase64Xlsx(b64, filename) {
+      const bin = atob(b64 || '');
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      downloadBlob(new Blob([arr], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }), filename || 'BRMS入库.xlsx');
     }
 
     async function loadConversionOptions() {
@@ -451,6 +462,7 @@ const App = {
       conv.file = uploadFile?.raw || null;
       conv.analyze = null;
       conv.selectedTemplate = null;
+      conv.result = null;
       if (conv.mode === 'auto' && conv.file) analyzeConversionFile();
     }
 
@@ -459,6 +471,7 @@ const App = {
       conv.fileList = [];
       conv.analyze = null;
       conv.selectedTemplate = null;
+      conv.result = null;
     }
 
     async function analyzeConversionFile() {
@@ -468,19 +481,23 @@ const App = {
       }
       conv.analyzing = true;
       conv.selectedTemplate = null;
+      conv.result = null;
       try {
         const fd = new FormData();
         fd.append('file', conv.file);
         conv.analyze = await api('/api/conversion/analyze', { method: 'POST', body: fd });
         const matched = conv.analyze.all_matched_templates || [];
-        if (matched.length === 1) conv.selectedTemplate = matched[0].file_name;
-        else if ((conv.analyze.groups || []).length === 1 && (conv.analyze.groups[0].matched_templates || []).length === 1) {
+        if (conv.analyze.no_template_match) {
+          conv.selectedTemplate = null;
+          ElementPlus.ElMessage.error(conv.analyze.contact_hint || '没有满足要求的入库模板，请联系管理员郭金旦');
+        } else if (matched.length === 1) {
+          conv.selectedTemplate = matched[0].file_name;
+          ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，候选模板 ${matched.length} 个`);
+        } else if ((conv.analyze.groups || []).length === 1 && (conv.analyze.groups[0].matched_templates || []).length === 1) {
           conv.selectedTemplate = conv.analyze.groups[0].matched_templates[0].file_name;
-        }
-        if ((conv.analyze.warnings || []).length) {
+          ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，候选模板 1 个`);
+        } else if ((conv.analyze.warnings || []).length) {
           ElementPlus.ElMessage.warning(conv.analyze.warnings[0]);
-        } else if (!matched.length) {
-          ElementPlus.ElMessage.warning('未匹配到入库模板，可切换到「手动筛选」选择');
         } else {
           ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，候选模板 ${matched.length} 个`);
         }
@@ -508,20 +525,31 @@ const App = {
         return;
       }
       if (!conv.selectedTemplate) {
-        ElementPlus.ElMessage.warning('请先确认入库模板');
+        if (conv.mode === 'auto' && conv.analyze?.no_template_match) {
+          ElementPlus.ElMessage.error(conv.analyze.contact_hint || '没有满足要求的入库模板，请联系管理员郭金旦');
+        } else if (conv.mode === 'manual' && !(conv.filteredTemplates || []).length) {
+          ElementPlus.ElMessage.error('没有满足要求的入库模板，请勿强行转换，请联系管理员「郭金旦」');
+        } else {
+          ElementPlus.ElMessage.warning('请先确认入库模板');
+        }
         return;
       }
       conv.converting = true;
+      conv.result = null;
       try {
         const fd = new FormData();
         fd.append('file', conv.file);
         fd.append('template_file', conv.selectedTemplate);
         fd.append('only_matching_rows', 'true');
-        const blob = await apiBlob('/api/conversion/convert', { method: 'POST', body: fd });
-        const base = (conv.selectedTemplate || 'BRMS入库').replace(/\.xlsx$/i, '');
-        downloadBlob(blob, `转换结果-${base}.xlsx`);
-        ElementPlus.ElMessage.success('转换完成，已开始下载');
+        const res = await api('/api/conversion/convert', { method: 'POST', body: fd });
+        conv.result = res;
+        downloadBase64Xlsx(res.content_base64, res.output_file || 'BRMS入库.xlsx');
+        ElementPlus.ElMessage.success(`转换完成：${res.converted_rows || 0} 行，已开始下载`);
+        if (res.guide?.need_manual_check) {
+          ElementPlus.ElMessage.warning(res.guide.manual_check_hint || '部分运输信息需手动检查');
+        }
       } catch (e) {
+        conv.result = null;
         ElementPlus.ElMessage.error(e.message || '转换失败');
       } finally {
         conv.converting = false;
@@ -531,8 +559,15 @@ const App = {
     function onConvModeChange() {
       conv.analyze = null;
       conv.selectedTemplate = null;
+      conv.result = null;
       if (conv.mode === 'manual') refreshManualTemplates();
     }
+
+    const convTransportEntries = computed(() => {
+      const t = conv.result?.guide?.transport || {};
+      const order = ['样本寄出地址', '寄件人姓名', '寄件人电话', '寄件人地址', '样本寄达区域', '快递公司', '快递单号'];
+      return order.map((k) => ({ key: k, value: (t[k] == null || t[k] === '') ? '（空）' : t[k], empty: t[k] == null || t[k] === '' }));
+    });
 
     const moduleRecords = ref({ brms: [], zblims: [], dcslims: [], labexp: [] });
     const recordsTotal = ref({ brms: 0, zblims: 0, dcslims: 0, labexp: 0 });
@@ -2411,7 +2446,8 @@ const App = {
       searchNames, nameSuggestions, hubSearchItems,
       conv, resetConversion, loadConversionOptions, refreshManualTemplates,
       onConvFileChange, onConvFileRemove, analyzeConversionFile, templateLabel,
-      selectConvTemplate, runConversion, onConvModeChange,
+      selectConvTemplate, runConversion, onConvModeChange, convTransportEntries,
+      downloadBase64Xlsx,
       uploadOpen, openUpload, mod, previewColumns, selectedPreviewCount, brmsDupSummary,
       brmsPerRowSubmitted, brmsKindSummary, isMixedPoolImport, previewTruncated, importDupSummary, importRowWillImport,
       importPreviewTab, importPreviewTabCounts, importPreviewDisplayRows, liveImportPlan,
@@ -2909,7 +2945,16 @@ const App = {
                   :title="('文件 ' + conv.analyze.file_name + ' · 有效 ' + conv.analyze.total_rows + ' 行') + (conv.analyze.skipped_example_rows ? ('（跳过示例 ' + conv.analyze.skipped_example_rows + ' 行）') : '')"
                 />
                 <el-alert
-                  v-for="(w, i) in (conv.analyze.warnings || [])"
+                  v-if="conv.analyze.no_template_match"
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  style="margin-bottom:12px"
+                  :title="conv.analyze.contact_hint || '没有满足要求的入库模板，请联系管理员郭金旦'"
+                  description="请勿强行转换或自行套用其他模板。"
+                />
+                <el-alert
+                  v-for="(w, i) in (conv.analyze.warnings || []).filter(x => !conv.analyze.no_template_match || x !== conv.analyze.contact_hint)"
                   :key="'w'+i"
                   type="warning"
                   :closable="false"
@@ -2948,7 +2993,15 @@ const App = {
 
               <div v-if="conv.mode==='manual'" class="conv-manual-list" v-loading="conv.filterLoading">
                 <h5 style="margin:8px 0 12px">符合条件的模板（{{ conv.filteredTemplates.length }}）</h5>
-                <el-empty v-if="!conv.filteredTemplates.length" description="请选择容器类型/规格以筛选模板" :image-size="64" />
+                <el-alert
+                  v-if="(conv.containerType || conv.containerSpec || conv.sampleType) && !conv.filteredTemplates.length"
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  style="margin-bottom:12px"
+                  title="没有满足要求的入库模板，请勿强行转换，请联系管理员「郭金旦」"
+                />
+                <el-empty v-else-if="!conv.filteredTemplates.length" description="请选择容器类型/规格以筛选模板" :image-size="64" />
                 <div v-else class="conv-tpl-list">
                   <div
                     v-for="t in conv.filteredTemplates"
@@ -2976,11 +3029,40 @@ const App = {
                 <el-button
                   type="primary"
                   :loading="conv.converting"
-                  :disabled="!conv.file || !conv.selectedTemplate"
+                  :disabled="!conv.file || !conv.selectedTemplate || (conv.analyze && conv.analyze.no_template_match)"
                   @click="runConversion"
                 >确认转换并下载</el-button>
                 <el-tag v-if="conv.selectedTemplate" type="success" style="margin-left:8px">已选：{{ conv.selectedTemplate }}</el-tag>
                 <el-button style="margin-left:8px" @click="resetConversion()">重置</el-button>
+              </div>
+
+              <div v-if="conv.result" class="conv-result-panel">
+                <h5>转换结果指引</h5>
+                <el-alert
+                  type="success"
+                  :closable="false"
+                  show-icon
+                  :title="conv.result.guide?.brms_upload_tip || ('在BRMS系统中 样本相关信息 选择第' + conv.result.template_id + '个模板上传样本信息')"
+                  style="margin-bottom:12px"
+                />
+                <div class="conv-result-meta">
+                  已转换 {{ conv.result.converted_rows }} 行 · 模板编号 {{ conv.result.template_id }}
+                  <el-button link type="primary" style="margin-left:8px" @click="downloadBase64Xlsx(conv.result.content_base64, conv.result.output_file)">重新下载入库表</el-button>
+                </div>
+                <h5 style="margin-top:16px">运输信息</h5>
+                <el-alert
+                  v-if="conv.result.guide?.need_manual_check"
+                  type="warning"
+                  :closable="false"
+                  show-icon
+                  :title="conv.result.guide.manual_check_hint || '部分运输信息未能提取，请手动检查'"
+                  style="margin-bottom:10px"
+                />
+                <el-descriptions :column="1" border size="small" class="conv-transport-desc">
+                  <el-descriptions-item v-for="item in convTransportEntries" :key="item.key" :label="item.key">
+                    <span :class="{ 'conv-empty': item.empty }">{{ item.value }}</span>
+                  </el-descriptions-item>
+                </el-descriptions>
               </div>
             </div>
           </div>

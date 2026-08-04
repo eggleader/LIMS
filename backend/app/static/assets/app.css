@@ -123,4 +123,14 @@ body { margin: 0; font-family: "PingFang SC", "Helvetica Neue", sans-serif; back
 .conv-tpl-row-title { font-size: 14px; color: #0f172a; font-weight: 600; word-break: break-all; }
 .conv-tpl-row-meta { font-size: 12px; color: #64748b; margin-top: 4px; word-break: break-all; }
 .conv-tpl-req { font-size: 12px; color: #94a3b8; margin-top: 6px; }
-.conv-analyze h5, .conv-manual-list h5 { color: #334155; font-size: 14px; }
+.conv-analyze h5, .conv-manual-list h5, .conv-result-panel h5 { color: #334155; font-size: 14px; margin: 0 0 10px; }
+.conv-result-panel {
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+  background: #f0fdf4;
+}
+.conv-result-meta { font-size: 13px; color: #475569; margin-bottom: 4px; }
+.conv-transport-desc { max-width: 720px; background: #fff; }
+.conv-empty { color: #94a3b8; }

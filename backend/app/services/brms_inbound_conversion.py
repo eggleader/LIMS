@@ -26,11 +26,11 @@ CONTAINER_TYPE_ALIASES: dict[str, set[str]] = {
 
 NUCLEIC_SAMPLE_TYPES = {"DNA", "RNA", "核酸"}
 
-# 送样表列名 → 逻辑字段
+# 送样表列名 → 逻辑字段（兼容旧版「体积」与新版「体积（ul）」）
 SOURCE_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "客户样本名称": ("客户样本名称",),
     "采集时间": ("采集时间",),
-    "体积": ("体积",),
+    "体积": ("体积（ul）", "体积(ul)", "体积（μl）", "体积(μl)", "体积（µl）", "体积",),
     "样本容器类型": ("样本容器类型",),
     "样本容器规格": ("样本容器规格",),
     "载液": ("载液",),
@@ -44,6 +44,36 @@ SOURCE_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "生境": ("生境",),
     "备注": ("备注",),
 }
+
+CONTACT_ADMIN_NAME = "郭金旦"
+NO_TEMPLATE_HINT = f"没有满足要求的入库模板，请勿强行转换，请联系管理员「{CONTACT_ADMIN_NAME}」。"
+
+# 表头区标签（用于定位相邻单元格取值）
+_SHIPPING_LABELS = {
+    "送样单位",
+    "寄件人姓名",
+    "送样方联系人姓名",
+    "寄送方式",
+    "快递公司",
+    "快递单号",
+    "单号",
+    "寄件人地址",
+    "寄件人电话",
+    "送样方联系电话",
+    "备注",
+    "送样日期",
+    "送样时间",
+}
+
+_CHINA_PROVINCES = (
+    "北京", "天津", "上海", "重庆",
+    "河北", "山西", "辽宁", "吉林", "黑龙江",
+    "江苏", "浙江", "安徽", "福建", "江西", "山东",
+    "河南", "湖北", "湖南", "广东", "海南",
+    "四川", "贵州", "云南", "陕西", "甘肃", "青海", "台湾",
+    "内蒙古", "广西", "西藏", "宁夏", "新疆",
+    "香港", "澳门",
+)
 
 # 入库表中文表头 → 逻辑映射键
 INBOUND_HEADER_MAP: dict[str, str] = {
@@ -470,6 +500,117 @@ def well_coords(index: int) -> tuple[str, str]:
     return f"X-{plate_no}", f"{row}{col}"
 
 
+def extract_province_from_address(address: str | None) -> str:
+    """从寄件人地址提取省份/直辖市名；失败返回空串。"""
+    text = _normalize_text(address)
+    if not text:
+        return ""
+    # 按长度降序，优先匹配「黑龙江」「内蒙古」等
+    for name in sorted(_CHINA_PROVINCES, key=len, reverse=True):
+        if text.startswith(name) or name in text[:12]:
+            return name
+    return ""
+
+
+def _is_shipping_label(value: Any) -> bool:
+    s = _normalize_text(value)
+    if not s:
+        return False
+    if s in _SHIPPING_LABELS:
+        return True
+    # 寄送方式旁常见提示文案不算取值标签以外的值过滤
+    return False
+
+
+def _cell_str(ws, row: int, col: int) -> str:
+    return _normalize_text(ws.cell(row, col).value)
+
+
+def _value_right_of_label(ws, row: int, label_col: int, max_col: int = 20) -> str:
+    """取标签右侧第一个非空、且不是其他标签的单元格。"""
+    for c in range(label_col + 1, max_col + 1):
+        raw = ws.cell(row, c).value
+        if raw is None or _normalize_text(raw) == "":
+            continue
+        if _is_shipping_label(raw):
+            break
+        text = _normalize_text(raw)
+        # 跳过寄送方式旁的干冰填写说明（模板占位提示）
+        if "干冰" in text and "路途" in text:
+            continue
+        return text
+    return ""
+
+
+def extract_transport_info(path: Path, sheet_name: str | None = None) -> dict[str, Any]:
+    """
+    从送样表第 2–3 行提取运输信息（兼容新旧标签名）。
+    返回字段为空串表示未能提取。
+    """
+    kind, detected_sheet, _ = detect_brms_kind(path)
+    sheet = sheet_name or detected_sheet
+    wb = load_workbook(path, data_only=True)
+    try:
+        ws = wb[sheet] if sheet in wb.sheetnames else wb[wb.sheetnames[0]]
+        label_map: dict[str, str] = {}
+        for r in (2, 3):
+            for c in range(1, min(21, ws.max_column + 1)):
+                label = _cell_str(ws, r, c)
+                if label not in _SHIPPING_LABELS:
+                    continue
+                val = _value_right_of_label(ws, r, c)
+                # 同义标签合并时保留先取到的非空值
+                if label not in label_map or (val and not label_map[label]):
+                    label_map[label] = val
+
+        sender_name = label_map.get("寄件人姓名") or label_map.get("送样方联系人姓名") or ""
+        sender_phone = label_map.get("寄件人电话") or label_map.get("送样方联系电话") or ""
+        sender_address = label_map.get("寄件人地址") or ""
+        courier = label_map.get("快递公司") or ""
+        tracking = label_map.get("快递单号") or label_map.get("单号") or ""
+        ship_from_province = extract_province_from_address(sender_address)
+
+        transport = {
+            "样本寄出地址": ship_from_province,
+            "寄件人姓名": sender_name,
+            "寄件人电话": sender_phone,
+            "寄件人地址": sender_address,
+            "样本寄达区域": "深圳",
+            "快递公司": courier,
+            "快递单号": tracking,
+        }
+        # 样本寄达区域有默认值，不计入缺失；其余空则提示手动检查
+        check_keys = ["样本寄出地址", "寄件人姓名", "寄件人电话", "寄件人地址", "快递公司", "快递单号"]
+        missing = [k for k in check_keys if not _normalize_text(transport.get(k))]
+        return {
+            "transport": transport,
+            "missing_fields": missing,
+            "need_manual_check": bool(missing),
+            "manual_check_hint": (
+                "部分运输信息未能从送样表提取（已留空），请手动检查后在 BRMS 中填写。"
+                if missing
+                else ""
+            ),
+            "sample_kind": kind,
+            "raw_labels": label_map,
+        }
+    finally:
+        wb.close()
+
+
+def build_convert_guide(template: TemplateMeta, transport_info: dict[str, Any]) -> dict[str, Any]:
+    tip = f"在BRMS系统中 样本相关信息 选择第{template.template_id}个模板上传样本信息"
+    return {
+        "brms_upload_tip": tip,
+        "template_id": template.template_id,
+        "template_file": template.file_name,
+        "transport": transport_info.get("transport") or {},
+        "missing_fields": transport_info.get("missing_fields") or [],
+        "need_manual_check": bool(transport_info.get("need_manual_check")),
+        "manual_check_hint": transport_info.get("manual_check_hint") or "",
+    }
+
+
 def load_source_rows(path: Path) -> tuple[str, list[str], list[dict[str, Any]], int]:
     """返回 sheet_name, headers, data_rows(已去示例), skipped_example_count。"""
     kind, sheet, header_row = detect_brms_kind(path)
@@ -508,7 +649,9 @@ def analyze_source_file(path: Path) -> dict[str, Any]:
         for t in matched:
             all_matched[t.file_name] = t
         if not matched:
-            warnings.append(f"未找到匹配模板：容器={ct or '空'}/{cs or '空'}，样本类型={st or '空'}（{len(group_rows)} 行）")
+            warnings.append(
+                f"未找到匹配模板：容器={ct or '空'}/{cs or '空'}，样本类型={st or '空'}（{len(group_rows)} 行）"
+            )
         groups.append(
             {
                 "container_type": ct,
@@ -535,6 +678,12 @@ def analyze_source_file(path: Path) -> dict[str, Any]:
             }
         )
 
+    no_template_match = bool(rows) and len(all_matched) == 0
+    if no_template_match:
+        warnings.append(NO_TEMPLATE_HINT)
+
+    transport_info = extract_transport_info(path, sheet)
+
     return {
         "file_name": path.name,
         "sheet_name": sheet,
@@ -544,6 +693,10 @@ def analyze_source_file(path: Path) -> dict[str, Any]:
         "all_matched_templates": [template_to_dict(t) for t in all_matched.values()],
         "warnings": warnings,
         "preview_rows": preview,
+        "no_template_match": no_template_match,
+        "contact_admin": CONTACT_ADMIN_NAME if no_template_match else None,
+        "contact_hint": NO_TEMPLATE_HINT if no_template_match else None,
+        "transport_preview": transport_info.get("transport") or {},
     }
 
 
@@ -630,7 +783,10 @@ def convert_to_inbound(
         selected.append(row)
 
     if not selected:
-        raise ValueError("没有与所选模板匹配的样本行，请检查容器类型/规格与样本类型")
+        # 不硬生成空/不匹配结果
+        raise ValueError(
+            f"没有与所选模板匹配的样本行，请检查容器类型/规格与样本类型。{NO_TEMPLATE_HINT}"
+        )
 
     if skipped:
         warnings.append(f"已跳过 {skipped} 行与模板不匹配的样本")
@@ -671,14 +827,21 @@ def convert_to_inbound(
     wb.close()
     content = buf.getvalue()
 
+    transport_info = extract_transport_info(source_path, sheet)
+    guide = build_convert_guide(template, transport_info)
+    if guide.get("need_manual_check"):
+        warnings.append(guide["manual_check_hint"])
+
     out_name = f"BRMS入库-{template.template_id}-{template.sample_type}-{len(selected)}条.xlsx"
     meta = {
         "template_file": template.file_name,
+        "template_id": template.template_id,
         "output_file": out_name,
         "converted_rows": len(selected),
         "skipped_rows": skipped + skipped_example,
         "warnings": warnings,
         "sheet_name": sheet,
+        "guide": guide,
     }
     return content, meta
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 from pathlib import Path
 from urllib.parse import quote
@@ -11,8 +12,14 @@ from fastapi.responses import Response
 
 from app.auth import get_current_user
 from app.models import User
-from app.schemas.conversion_schemas import AnalyzeResponse, ContainerOptions, TemplateInfo
+from app.schemas.conversion_schemas import (
+    AnalyzeResponse,
+    ContainerOptions,
+    ConvertResultMeta,
+    TemplateInfo,
+)
 from app.services import brms_inbound_conversion as conv
+from app.services.brms_inbound_conversion import NO_TEMPLATE_HINT
 from app.utils.upload import save_upload
 
 router = APIRouter(prefix="/api/conversion", tags=["conversion"])
@@ -49,7 +56,6 @@ async def analyze_sample_file(
     """上传送样表，自动识别分组与候选入库模板。"""
     path = await save_upload(file)
     try:
-        # 保留原始文件名用于展示
         result = conv.analyze_source_file(path)
         result["file_name"] = file.filename or path.name
         return result
@@ -62,16 +68,16 @@ async def analyze_sample_file(
             pass
 
 
-@router.post("/convert")
+@router.post("/convert", response_model=ConvertResultMeta)
 async def convert_sample_file(
     file: UploadFile = File(...),
     template_file: str = Form(...),
     only_matching_rows: bool = Form(True),
     _user: User = Depends(get_current_user),
 ):
-    """按选定模板转换并下载入库 Excel。"""
+    """按选定模板转换；返回入库文件（base64）及 BRMS 上传/运输信息指引。"""
     if not template_file or not conv.get_template(template_file):
-        raise HTTPException(400, f"无效模板: {template_file}")
+        raise HTTPException(400, f"无效模板: {template_file}。{NO_TEMPLATE_HINT}")
 
     path = await save_upload(file)
     try:
@@ -92,19 +98,16 @@ async def convert_sample_file(
         except OSError:
             pass
 
-    filename = meta["output_file"]
-    # 兼容中文文件名
-    disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
-    return Response(
-        content=content,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={
-            "Content-Disposition": disposition,
-            "X-Converted-Rows": str(meta["converted_rows"]),
-            "X-Skipped-Rows": str(meta["skipped_rows"]),
-            "X-Template-File": quote(meta["template_file"]),
-        },
-    )
+    return {
+        "template_file": meta["template_file"],
+        "template_id": meta["template_id"],
+        "output_file": meta["output_file"],
+        "converted_rows": meta["converted_rows"],
+        "skipped_rows": meta["skipped_rows"],
+        "warnings": meta.get("warnings") or [],
+        "content_base64": base64.b64encode(content).decode("ascii"),
+        "guide": meta["guide"],
+    }
 
 
 @router.get("/templates/{file_name}/download")
