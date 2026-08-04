@@ -1350,87 +1350,12 @@ const App = {
         return inst;
       }
 
-      /**
-       * 引导线贴饼周；x/y 取线末端锚点，文字紧贴线端（align 相对该点）。
-       */
-      function makePieAroundLabelLayout(chart, topPad = 28, bottomPad = 20) {
-        return (params) => {
-          if (!chart || !params?.labelRect || !params?.labelLinePoints) {
-            return { hideOverlap: true, moveOverlap: 'shiftY' };
-          }
-          const chartW = chart.getWidth();
-          const chartH = chart.getHeight();
-          const midX = chartW / 2;
-          const midY = chartH / 2;
-          const h = params.labelRect.height || 14;
-          const w = params.labelRect.width || 40;
-          const points = params.labelLinePoints.map((p) => (Array.isArray(p) ? p.slice() : p));
-          const sx = points[0][0];
-          const sy = points[0][1];
-          const dx = sx - midX;
-          const dy = sy - midY;
-          const dist = Math.hypot(dx, dy) || 1;
-          const ux = dx / dist;
-          const uy = dy / dist;
-          const preferLeft = dx < 0;
-          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.75;
-
-          const len1 = isSide ? 14 : 6;
-          const len2 = isSide ? 8 : 4;
-          const elbowX = sx + ux * len1;
-          const elbowY = sy + uy * len1;
-          let x = elbowX + (preferLeft ? -len2 : len2);
-          let y = elbowY;
-
-          const pad = 8;
-          if (preferLeft) {
-            // align:right → x 是文字右缘，需留出宽度
-            x = Math.max(pad + w, Math.min(x, chartW - pad));
-          } else {
-            // align:left → x 是文字左缘
-            x = Math.max(pad, Math.min(x, chartW - pad - w));
-          }
-          y = Math.max(topPad + h / 2, Math.min(y, chartH - bottomPad - h / 2));
-
-          points[1] = [elbowX, y];
-          points[2] = [x, y];
-
-          return {
-            x,
-            y,
-            align: preferLeft ? 'right' : 'left',
-            verticalAlign: 'middle',
-            labelLinePoints: points,
-            hideOverlap: true,
-            moveOverlap: 'shiftY',
-          };
-        };
-      }
-
-      function pieSeriesBase(chart, { topPad = 28, bottomPad = 20, center = ['50%', '54%'], radius = ['36%', '62%'] } = {}) {
-        return {
-          type: 'pie',
-          radius,
-          center,
-          avoidLabelOverlap: true,
-          minShowLabelAngle: 2,
-          label: {
-            formatter: '{b} {d}%',
-            fontSize: 11,
-          },
-          labelLine: { length: 12, length2: 6, smooth: 0.2 },
-          labelLayout: makePieAroundLabelLayout(chart, topPad, bottomPad),
-        };
-      }
-
-      const pieLegendBottom = { bottom: 4, itemGap: 12 };
-
       if (barChartRef.value) {
         barChart = initChart(barChart, barChartRef, forceReinit);
         barChart?.setOption({
           title: { ...chartTitle, text: `三模块数量趋势（${a.range_label || '全部年份'}）` },
           tooltip: { trigger: 'axis' },
-          legend: { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], ...pieLegendBottom },
+          legend: { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], bottom: 4 },
           grid: { left: 48, right: 20, top: 44, bottom: 52 },
           xAxis: { type: 'category', data: (a.timeline || []).map((t) => t.label) },
           yAxis: { type: 'value', minInterval: 1 },
@@ -1453,7 +1378,7 @@ const App = {
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
           legend: {
             data: ['BRMS', 'ZBLIMS', 'DCSLIMS'],
-            ...pieLegendBottom,
+            bottom: 4,
             selected: { ...proportionModuleLegend },
           },
           grid: { left: 0, right: 0, top: 0, bottom: 40, height: 0 },
@@ -1495,14 +1420,12 @@ const App = {
             },
             {
               id: 'projectPie',
+              type: 'pie',
               z: 10,
-              ...pieSeriesBase(proportionChart, {
-                topPad: 34,
-                bottomPad: 42,
-                center: ['50%', '50%'],
-                radius: ['34%', '58%'],
-              }),
+              radius: ['36%', '58%'],
+              center: ['50%', '52%'],
               data: pieData.length ? pieData : projectPiePlaceholder(),
+              label: { formatter: '{b}\n{d}%' },
             },
           ],
         });
@@ -1533,9 +1456,11 @@ const App = {
           title: { ...chartTitle, text: '采样省份分布（BRMS）' },
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
           series: [{
-            ...pieSeriesBase(provinceChart),
+            type: 'pie',
+            radius: ['36%', '62%'],
+            center: ['50%', '54%'],
             data: provData.length ? provData : [{ name: 'unknown', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b} {c}', fontSize: 11 },
+            label: { formatter: '{b}\n{c}' },
           }],
         });
         provinceChart?.resize();
@@ -1552,9 +1477,11 @@ const App = {
           title: { ...chartTitle, text: '核酸 / 非核酸样本（BRMS）' },
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
           series: [{
-            ...pieSeriesBase(kindChart),
+            type: 'pie',
+            radius: ['36%', '62%'],
+            center: ['50%', '54%'],
             data: kindData.length ? kindData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b} {c}', fontSize: 11 },
+            label: { formatter: '{b}\n{c}' },
           }],
         });
         kindChart?.resize();
@@ -1587,17 +1514,14 @@ const App = {
               ? `完成率 ${((done / total) * 100).toFixed(1)}%`
               : '暂无 BRMS 样本',
             subtextStyle: { fontSize: 12, color: '#666' },
-            itemGap: 4,
           },
           tooltip: { trigger: 'item', formatter: '{b}: {c} 样本 ({d}%)' },
           series: [{
-            ...pieSeriesBase(seqChart, {
-              topPad: 44,
-              bottomPad: 22,
-              center: ['50%', '56%'],
-            }),
+            type: 'pie',
+            radius: ['36%', '62%'],
+            center: ['50%', '56%'],
             data: seqData.length ? seqData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b} {c}', fontSize: 11 },
+            label: { formatter: '{b}\n{c}' },
           }],
         });
         seqChart?.resize();
