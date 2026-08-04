@@ -134,3 +134,12 @@ body { margin: 0; font-family: "PingFang SC", "Helvetica Neue", sans-serif; back
 .conv-result-meta { font-size: 13px; color: #475569; margin-bottom: 4px; }
 .conv-transport-desc { max-width: 720px; background: #fff; }
 .conv-empty { color: #94a3b8; }
+.conv-split-part {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  background: #fff;
+}
+.conv-split-part-head { font-size: 14px; color: #0f172a; margin-bottom: 4px; }
+.conv-sample-names { font-size: 12px; color: #64748b; margin-top: 6px; }

@@ -410,6 +410,7 @@ const App = {
       filteredTemplates: [],
       filterLoading: false,
       result: null,
+      splitResult: null,
     });
 
     function resetConversion() {
@@ -421,6 +422,7 @@ const App = {
       conv.selectedTemplate = null;
       conv.filteredTemplates = [];
       conv.result = null;
+      conv.splitResult = null;
     }
 
     function downloadBase64Xlsx(b64, filename) {
@@ -430,6 +432,19 @@ const App = {
       downloadBlob(new Blob([arr], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       }), filename || 'BRMS入库.xlsx');
+    }
+
+    function downloadBase64Zip(b64, filename) {
+      const bin = atob(b64 || '');
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      downloadBlob(new Blob([arr], { type: 'application/zip' }), filename || 'BRMS入库拆分.zip');
+    }
+
+    function transportEntriesFrom(obj) {
+      const t = obj || {};
+      const order = ['样本寄出地址', '寄件人姓名', '寄件人电话', '寄件人地址', '样本寄达区域', '快递公司', '快递单号'];
+      return order.map((k) => ({ key: k, value: (t[k] == null || t[k] === '') ? '（空）' : t[k], empty: t[k] == null || t[k] === '' }));
     }
 
     async function loadConversionOptions() {
@@ -464,6 +479,7 @@ const App = {
       conv.analyze = null;
       conv.selectedTemplate = null;
       conv.result = null;
+      conv.splitResult = null;
       // 两种模式上传后都自动识别，避免「手动模式」上传后看起来像无法识别
       if (conv.file) analyzeConversionFile();
     }
@@ -474,6 +490,7 @@ const App = {
       conv.analyze = null;
       conv.selectedTemplate = null;
       conv.result = null;
+      conv.splitResult = null;
     }
 
     async function analyzeConversionFile() {
@@ -484,6 +501,7 @@ const App = {
       conv.analyzing = true;
       conv.selectedTemplate = null;
       conv.result = null;
+      conv.splitResult = null;
       try {
         const fd = new FormData();
         fd.append('file', conv.file);
@@ -501,6 +519,12 @@ const App = {
         if (conv.analyze.no_template_match) {
           conv.selectedTemplate = null;
           ElementPlus.ElMessage.error(conv.analyze.contact_hint || '没有满足要求的入库模板，请联系管理员郭金旦');
+        } else if (groups.length > 1 && conv.analyze.can_auto_split) {
+          // 多分组：默认不单选，引导一键拆分
+          conv.selectedTemplate = null;
+          ElementPlus.ElMessage.success(
+            `识别到 ${conv.analyze.total_rows} 行、${groups.length} 个分组，可自动拆分为 ${conv.analyze.split_group_count} 个入库表`
+          );
         } else if (groups.length === 1 && (groups[0].matched_templates || []).length === 1) {
           conv.selectedTemplate = groups[0].matched_templates[0].file_name;
           ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，已匹配模板：${templateLabel(groups[0].matched_templates[0])}`);
@@ -542,6 +566,8 @@ const App = {
           ElementPlus.ElMessage.error(conv.analyze.contact_hint || '没有满足要求的入库模板，请联系管理员郭金旦');
         } else if (conv.mode === 'manual' && !(conv.filteredTemplates || []).length) {
           ElementPlus.ElMessage.error('没有满足要求的入库模板，请勿强行转换，请联系管理员「郭金旦」');
+        } else if (conv.analyze?.can_auto_split && (conv.analyze.groups || []).length > 1) {
+          ElementPlus.ElMessage.warning('检测到多个分组，请使用「拆分转换并下载」');
         } else {
           ElementPlus.ElMessage.warning('请先确认入库模板');
         }
@@ -549,6 +575,7 @@ const App = {
       }
       conv.converting = true;
       conv.result = null;
+      conv.splitResult = null;
       try {
         const fd = new FormData();
         fd.append('file', conv.file);
@@ -569,18 +596,55 @@ const App = {
       }
     }
 
+    async function runSplitConversion() {
+      if (!conv.file) {
+        ElementPlus.ElMessage.warning('请先上传送样表格');
+        return;
+      }
+      if (conv.analyze?.no_template_match) {
+        ElementPlus.ElMessage.error(conv.analyze.contact_hint || '没有满足要求的入库模板，请联系管理员郭金旦');
+        return;
+      }
+      conv.converting = true;
+      conv.result = null;
+      conv.splitResult = null;
+      try {
+        const fd = new FormData();
+        fd.append('file', conv.file);
+        const res = await api('/api/conversion/convert-split', { method: 'POST', body: fd });
+        conv.splitResult = res;
+        if (res.zip_base64) downloadBase64Zip(res.zip_base64, res.zip_file || 'BRMS入库拆分.zip');
+        ElementPlus.ElMessage.success(`拆分完成：生成 ${res.part_count} 个入库表，已下载压缩包`);
+        if (res.need_manual_check) {
+          ElementPlus.ElMessage.warning(res.manual_check_hint || '部分运输信息需手动检查');
+        }
+        if ((res.skipped_groups || []).length) {
+          ElementPlus.ElMessage.warning(`有 ${res.skipped_groups.length} 个分组未能自动转换，请查看下方说明`);
+        }
+      } catch (e) {
+        conv.splitResult = null;
+        ElementPlus.ElMessage.error(e.message || '拆分转换失败');
+      } finally {
+        conv.converting = false;
+      }
+    }
+
     function onConvModeChange() {
       conv.analyze = null;
       conv.selectedTemplate = null;
       conv.result = null;
+      conv.splitResult = null;
       if (conv.mode === 'manual') refreshManualTemplates();
     }
 
-    const convTransportEntries = computed(() => {
-      const t = conv.result?.guide?.transport || {};
-      const order = ['样本寄出地址', '寄件人姓名', '寄件人电话', '寄件人地址', '样本寄达区域', '快递公司', '快递单号'];
-      return order.map((k) => ({ key: k, value: (t[k] == null || t[k] === '') ? '（空）' : t[k], empty: t[k] == null || t[k] === '' }));
-    });
+    const convTransportEntries = computed(() => transportEntriesFrom(conv.result?.guide?.transport));
+    const convSplitTransportEntries = computed(() => transportEntriesFrom(conv.splitResult?.transport));
+    const convCanSplit = computed(() => !!(
+      conv.analyze
+      && conv.analyze.can_auto_split
+      && (conv.analyze.groups || []).length > 1
+      && (conv.analyze.split_group_count || 0) >= 1
+    ));
 
     const moduleRecords = ref({ brms: [], zblims: [], dcslims: [], labexp: [] });
     const recordsTotal = ref({ brms: 0, zblims: 0, dcslims: 0, labexp: 0 });
@@ -2459,8 +2523,9 @@ const App = {
       searchNames, nameSuggestions, hubSearchItems,
       conv, resetConversion, loadConversionOptions, refreshManualTemplates,
       onConvFileChange, onConvFileRemove, analyzeConversionFile, templateLabel,
-      selectConvTemplate, runConversion, onConvModeChange, convTransportEntries,
-      downloadBase64Xlsx,
+      selectConvTemplate, runConversion, runSplitConversion, onConvModeChange,
+      convTransportEntries, convSplitTransportEntries, convCanSplit,
+      downloadBase64Xlsx, downloadBase64Zip,
       uploadOpen, openUpload, mod, previewColumns, selectedPreviewCount, brmsDupSummary,
       brmsPerRowSubmitted, brmsKindSummary, isMixedPoolImport, previewTruncated, importDupSummary, importRowWillImport,
       importPreviewTab, importPreviewTabCounts, importPreviewDisplayRows, liveImportPlan,
@@ -3052,15 +3117,90 @@ const App = {
                 </div>
               </div>
 
-              <div class="wizard-actions" style="justify-content:flex-start;margin-top:20px">
+              <div class="wizard-actions" style="justify-content:flex-start;margin-top:20px;flex-wrap:wrap;gap:8px">
                 <el-button
+                  v-if="convCanSplit"
                   type="primary"
+                  :loading="conv.converting"
+                  :disabled="!conv.file || (conv.analyze && conv.analyze.no_template_match)"
+                  @click="runSplitConversion"
+                >拆分转换并下载（{{ conv.analyze?.split_group_count || 0 }} 个表）</el-button>
+                <el-button
+                  :type="convCanSplit && (conv.analyze?.groups||[]).length > 1 ? 'default' : 'primary'"
                   :loading="conv.converting"
                   :disabled="!conv.file || !conv.selectedTemplate || (conv.analyze && conv.analyze.no_template_match)"
                   @click="runConversion"
-                >确认转换并下载</el-button>
-                <el-tag v-if="conv.selectedTemplate" type="success" style="margin-left:8px">已选：{{ conv.selectedTemplate }}</el-tag>
-                <el-button style="margin-left:8px" @click="resetConversion()">重置</el-button>
+                >{{ convCanSplit && (conv.analyze?.groups||[]).length > 1 ? '仅转换已选模板' : '确认转换并下载' }}</el-button>
+                <el-tag v-if="conv.selectedTemplate" type="success">已选：{{ conv.selectedTemplate }}</el-tag>
+                <el-button @click="resetConversion()">重置</el-button>
+              </div>
+
+              <div v-if="conv.splitResult" class="conv-result-panel">
+                <h5>拆分转换结果（{{ conv.splitResult.part_count }} 个入库表）</h5>
+                <div class="conv-result-meta" style="margin-bottom:12px">
+                  共处理 {{ conv.splitResult.total_rows }} 行样本
+                  <el-button link type="primary" style="margin-left:8px" @click="downloadBase64Zip(conv.splitResult.zip_base64, conv.splitResult.zip_file)">重新下载压缩包</el-button>
+                </div>
+                <el-alert
+                  v-for="(w, i) in (conv.splitResult.warnings || [])"
+                  :key="'sw'+i"
+                  type="warning"
+                  :closable="false"
+                  :title="w"
+                  style="margin-bottom:8px"
+                />
+                <div
+                  v-for="(part, idx) in (conv.splitResult.parts || [])"
+                  :key="part.output_file"
+                  class="conv-split-part"
+                >
+                  <div class="conv-split-part-head">
+                    <strong>分组 {{ idx + 1 }}</strong>
+                    · {{ part.group?.sample_type }} / {{ part.group?.container_type }}{{ part.group?.container_spec }}
+                    <span v-if="part.group?.seq_type"> / {{ part.group.seq_type }}</span>
+                    · {{ part.converted_rows }} 行
+                  </div>
+                  <el-alert
+                    type="success"
+                    :closable="false"
+                    show-icon
+                    :title="part.guide?.brms_upload_tip || ('在BRMS系统中 样本相关信息 选择第' + part.template_id + '个模板上传样本信息')"
+                    style="margin:8px 0"
+                  />
+                  <div class="conv-result-meta">
+                    模板编号 {{ part.template_id }} · {{ part.template_file }}
+                    <el-button link type="primary" style="margin-left:8px" @click="downloadBase64Xlsx(part.content_base64, part.output_file)">下载此表</el-button>
+                  </div>
+                  <div v-if="(part.sample_names||[]).length" class="conv-sample-names">
+                    样本示例：{{ (part.sample_names || []).join('、') }}{{ part.converted_rows > (part.sample_names||[]).length ? '…' : '' }}
+                  </div>
+                </div>
+                <div v-if="(conv.splitResult.skipped_groups||[]).length" style="margin-top:14px">
+                  <h5>未能自动转换的分组</h5>
+                  <el-alert
+                    v-for="(g, i) in conv.splitResult.skipped_groups"
+                    :key="'skip'+i"
+                    type="error"
+                    :closable="false"
+                    style="margin-bottom:8px"
+                    :title="(g.container_type || '') + '/' + (g.container_spec || '') + ' · ' + (g.sample_type || '') + '（' + (g.row_count || 0) + ' 行）'"
+                    :description="g.reason || '请联系管理员郭金旦'"
+                  />
+                </div>
+                <h5 style="margin-top:16px">运输信息（各组共用）</h5>
+                <el-alert
+                  v-if="conv.splitResult.need_manual_check"
+                  type="warning"
+                  :closable="false"
+                  show-icon
+                  :title="conv.splitResult.manual_check_hint || '部分运输信息未能提取，请手动检查'"
+                  style="margin-bottom:10px"
+                />
+                <el-descriptions :column="1" border size="small" class="conv-transport-desc">
+                  <el-descriptions-item v-for="item in convSplitTransportEntries" :key="item.key" :label="item.key">
+                    <span :class="{ 'conv-empty': item.empty }">{{ item.value }}</span>
+                  </el-descriptions-item>
+                </el-descriptions>
               </div>
 
               <div v-if="conv.result" class="conv-result-panel">

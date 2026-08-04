@@ -16,6 +16,7 @@ from app.schemas.conversion_schemas import (
     AnalyzeResponse,
     ContainerOptions,
     ConvertResultMeta,
+    ConvertSplitResponse,
     TemplateInfo,
 )
 from app.services import brms_inbound_conversion as conv
@@ -108,6 +109,26 @@ async def convert_sample_file(
         "content_base64": base64.b64encode(content).decode("ascii"),
         "guide": meta["guide"],
     }
+
+
+@router.post("/convert-split", response_model=ConvertSplitResponse)
+async def convert_split_sample_file(
+    file: UploadFile = File(...),
+    _user: User = Depends(get_current_user),
+):
+    """按样本分组自动拆分，生成多个入库表（含 zip）及各自 BRMS 上传建议。"""
+    path = await save_upload(file)
+    try:
+        return conv.convert_split(path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(400, f"拆分转换失败: {exc}") from exc
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 @router.get("/templates/{file_name}/download")

@@ -47,6 +47,10 @@ class AnalyzeResponse(BaseModel):
     contact_admin: str | None = None
     contact_hint: str | None = None
     transport_preview: dict[str, Any] = Field(default_factory=dict)
+    can_auto_split: bool = False
+    split_group_count: int = 0
+    ambiguous_group_count: int = 0
+    unmatched_group_count: int = 0
 
 
 class ConvertGuide(BaseModel):
@@ -68,3 +72,28 @@ class ConvertResultMeta(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     content_base64: str
     guide: ConvertGuide
+
+
+class ConvertSplitPart(BaseModel):
+    template_file: str
+    template_id: str
+    output_file: str
+    converted_rows: int
+    group: dict[str, Any] = Field(default_factory=dict)
+    content_base64: str
+    guide: ConvertGuide
+    sample_names: list[str] = Field(default_factory=list)
+
+
+class ConvertSplitResponse(BaseModel):
+    sheet_name: str
+    total_rows: int
+    part_count: int
+    parts: list[ConvertSplitPart] = Field(default_factory=list)
+    skipped_groups: list[dict[str, Any]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    zip_file: str
+    zip_base64: str
+    transport: dict[str, str] = Field(default_factory=dict)
+    need_manual_check: bool = False
+    manual_check_hint: str = ""

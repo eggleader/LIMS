@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import re
+import zipfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -722,6 +724,17 @@ def analyze_source_file(path: Path) -> dict[str, Any]:
     if no_template_match:
         warnings.append(NO_TEMPLATE_HINT)
 
+    unique_groups = [g for g in groups if len(g.get("matched_templates") or []) == 1]
+    ambiguous_groups = [g for g in groups if len(g.get("matched_templates") or []) > 1]
+    unmatched_groups = [g for g in groups if len(g.get("matched_templates") or []) == 0]
+    can_auto_split = len(unique_groups) >= 1 and not no_template_match
+    if len(groups) > 1:
+        warnings.append(
+            f"检测到 {len(groups)} 个样本分组；其中 {len(unique_groups)} 组可自动拆分转换"
+            + (f"，{len(ambiguous_groups)} 组需手动确认模板" if ambiguous_groups else "")
+            + (f"，{len(unmatched_groups)} 组无匹配" if unmatched_groups else "")
+        )
+
     transport_info = extract_transport_info(path, sheet)
 
     return {
@@ -737,6 +750,10 @@ def analyze_source_file(path: Path) -> dict[str, Any]:
         "contact_admin": CONTACT_ADMIN_NAME if no_template_match else None,
         "contact_hint": NO_TEMPLATE_HINT if no_template_match else None,
         "transport_preview": transport_info.get("transport") or {},
+        "can_auto_split": can_auto_split,
+        "split_group_count": len(unique_groups),
+        "ambiguous_group_count": len(ambiguous_groups),
+        "unmatched_group_count": len(unmatched_groups),
     }
 
 
@@ -801,6 +818,70 @@ def _row_matches_template(row: dict[str, Any], template: TemplateMeta) -> bool:
     return True
 
 
+def _write_inbound_bytes(template: TemplateMeta, selected: list[dict[str, Any]]) -> bytes:
+    """将已筛选行写入对应入库模板，返回 xlsx 字节。"""
+    wb = load_workbook(template.path)
+    ws = wb[wb.sheetnames[0]]
+    header_cells: list[tuple[int, str]] = []
+    for col in range(1, ws.max_column + 1):
+        val = ws.cell(2, col).value
+        if val is None:
+            continue
+        name = str(val).strip()
+        if name:
+            header_cells.append((col, name))
+    if ws.max_row > 2:
+        ws.delete_rows(3, ws.max_row - 2)
+    for i, row in enumerate(selected):
+        mapped = _build_mapped_row(row, template, i)
+        excel_row = i + 3
+        for col, header_cn in header_cells:
+            key = INBOUND_HEADER_MAP.get(header_cn)
+            cell = ws.cell(excel_row, col)
+            if key is None:
+                if header_cn == "扩展10":
+                    cell.value = mapped.get("ext10")
+                continue
+            cell.value = mapped.get(key)
+    buf = io.BytesIO()
+    wb.save(buf)
+    wb.close()
+    return buf.getvalue()
+
+
+def _iter_source_groups(
+    rows: list[dict[str, Any]],
+) -> list[tuple[dict[str, Any], list[dict[str, Any]], list[TemplateMeta]]]:
+    """按容器/规格/样本类型分组，并匹配模板。返回 (group_meta, rows, matched_templates)。"""
+    groups_map: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        ct = _normalize_text(_source_get(row, "样本容器类型"))
+        cs = _normalize_spec(_normalize_text(_source_get(row, "样本容器规格")))
+        st = _normalize_text(_source_get(row, "样本类型"))
+        groups_map[(ct, cs, st)].append(row)
+
+    out: list[tuple[dict[str, Any], list[dict[str, Any]], list[TemplateMeta]]] = []
+    for (ct, cs, st), group_rows in groups_map.items():
+        host = _normalize_text(_source_get(group_rows[0], "物种来源")) or None
+        seq_counter: Counter[str] = Counter()
+        for r in group_rows:
+            seq = _normalize_text(_source_get(r, "测序类型"))
+            if seq:
+                seq_counter[seq] += 1
+        seq_type = seq_counter.most_common(1)[0][0] if seq_counter else None
+        matched = match_templates_for_row(ct, cs, st, host, seq_type=seq_type)
+        meta = {
+            "container_type": ct,
+            "container_spec": cs,
+            "sample_type": st,
+            "seq_type": seq_type or "",
+            "row_count": len(group_rows),
+        }
+        out.append((meta, group_rows, matched))
+    out.sort(key=lambda x: x[0]["row_count"], reverse=True)
+    return out
+
+
 def convert_to_inbound(
     source_path: Path,
     template_file: str,
@@ -831,41 +912,7 @@ def convert_to_inbound(
     if skipped:
         warnings.append(f"已跳过 {skipped} 行与模板不匹配的样本")
 
-    wb = load_workbook(template.path)
-    ws = wb[wb.sheetnames[0]]
-
-    # 中文表头在第 2 行
-    header_cells: list[tuple[int, str]] = []
-    for col in range(1, ws.max_column + 1):
-        val = ws.cell(2, col).value
-        if val is None:
-            continue
-        name = str(val).strip()
-        if name:
-            header_cells.append((col, name))
-
-    # 清除模板中可能存在的旧数据行（保留前两行）
-    if ws.max_row > 2:
-        ws.delete_rows(3, ws.max_row - 2)
-
-    for i, row in enumerate(selected):
-        mapped = _build_mapped_row(row, template, i)
-        excel_row = i + 3
-        for col, header_cn in header_cells:
-            key = INBOUND_HEADER_MAP.get(header_cn)
-            cell = ws.cell(excel_row, col)
-            if key is None:
-                # 扩展 N：扩展10 已映射；其余留空
-                if header_cn == "扩展10":
-                    cell.value = mapped.get("ext10")
-                continue
-            value = mapped.get(key)
-            cell.value = value
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    wb.close()
-    content = buf.getvalue()
+    content = _write_inbound_bytes(template, selected)
 
     transport_info = extract_transport_info(source_path, sheet)
     guide = build_convert_guide(template, transport_info)
@@ -884,6 +931,119 @@ def convert_to_inbound(
         "guide": guide,
     }
     return content, meta
+
+
+def convert_split(source_path: Path) -> dict[str, Any]:
+    """
+    按样本分组自动拆分并分别转换。
+    - 每组唯一匹配 1 个模板 → 生成一个入库表 + 指引
+    - 0 个匹配 → 跳过并提示联系管理员
+    - 多个候选 → 跳过并提示手动确认
+    """
+    sheet, _headers, rows, skipped_example = load_source_rows(source_path)
+    if not rows:
+        raise ValueError("未解析到有效样本行（示例行已自动跳过）")
+
+    transport_info = extract_transport_info(source_path, sheet)
+    groups = _iter_source_groups(rows)
+    parts: list[dict[str, Any]] = []
+    skipped_groups: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    if skipped_example:
+        warnings.append(f"已跳过示例行 {skipped_example} 行")
+
+    for meta, group_rows, matched in groups:
+        group_info = {
+            **meta,
+            "matched_templates": [template_to_dict(t) for t in matched],
+        }
+        if len(matched) == 0:
+            skipped_groups.append(
+                {
+                    **group_info,
+                    "reason": NO_TEMPLATE_HINT,
+                }
+            )
+            warnings.append(
+                f"分组 {meta['container_type']}/{meta['container_spec']}·{meta['sample_type']} "
+                f"（{meta['row_count']} 行）无匹配模板，已跳过。{NO_TEMPLATE_HINT}"
+            )
+            continue
+        if len(matched) > 1:
+            skipped_groups.append(
+                {
+                    **group_info,
+                    "reason": "该分组匹配到多个入库模板，请手动确认后单独转换",
+                }
+            )
+            warnings.append(
+                f"分组 {meta['container_type']}/{meta['container_spec']}·{meta['sample_type']} "
+                f"（{meta['row_count']} 行）有 {len(matched)} 个候选模板，已跳过，请手动选择后转换"
+            )
+            continue
+
+        template = matched[0]
+        content = _write_inbound_bytes(template, group_rows)
+        guide = build_convert_guide(template, transport_info)
+        out_name = (
+            f"BRMS入库-{template.template_id}-{template.sample_type}-"
+            f"{meta['container_type']}{meta['container_spec']}-{len(group_rows)}条.xlsx"
+        )
+        # 文件名中的特殊字符清理
+        out_name = out_name.replace("/", "-").replace("\\", "-")
+        parts.append(
+            {
+                "template_file": template.file_name,
+                "template_id": template.template_id,
+                "output_file": out_name,
+                "converted_rows": len(group_rows),
+                "group": {
+                    "container_type": meta["container_type"],
+                    "container_spec": meta["container_spec"],
+                    "sample_type": meta["sample_type"],
+                    "seq_type": meta["seq_type"],
+                    "row_count": meta["row_count"],
+                },
+                "content_base64": base64.b64encode(content).decode("ascii"),
+                "guide": guide,
+                "sample_names": [
+                    _normalize_text(_source_get(r, "客户样本名称")) for r in group_rows[:8]
+                ],
+            }
+        )
+
+    if not parts:
+        if skipped_groups and all(len(g.get("matched_templates") or []) == 0 for g in skipped_groups):
+            raise ValueError(NO_TEMPLATE_HINT)
+        raise ValueError(
+            "未能自动拆分生成入库表：存在分组无唯一匹配模板，请手动确认候选模板后转换，或联系管理员「郭金旦」。"
+        )
+
+    # 打包 zip，便于一次下载
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for part in parts:
+            zf.writestr(part["output_file"], base64.b64decode(part["content_base64"]))
+    zip_name = f"BRMS入库拆分-{len(parts)}个模板.zip"
+
+    need_manual = bool(transport_info.get("need_manual_check"))
+    if need_manual and transport_info.get("manual_check_hint"):
+        warnings.append(transport_info["manual_check_hint"])
+
+    return {
+        "sheet_name": sheet,
+        "total_rows": len(rows),
+        "part_count": len(parts),
+        "parts": parts,
+        "skipped_groups": skipped_groups,
+        "warnings": warnings,
+        "zip_file": zip_name,
+        "zip_base64": base64.b64encode(zip_buf.getvalue()).decode("ascii"),
+        "transport": transport_info.get("transport") or {},
+        "need_manual_check": need_manual,
+        "manual_check_hint": transport_info.get("manual_check_hint") or "",
+    }
 
 
 def get_template(file_name: str) -> TemplateMeta | None:
