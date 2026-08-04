@@ -1339,42 +1339,53 @@ const App = {
       const colors = { brms: '#1a5fb4', zblims: '#e6a23c', dcslims: '#67c23a' };
 
       const chartTitle = { left: 'center', textStyle: { fontSize: 14, fontWeight: 600 } };
+
+      function initChart(inst, ref, reinit) {
+        if (!ref.value) return null;
+        if (inst && reinit) {
+          inst.dispose();
+          inst = null;
+        }
+        if (!inst) inst = echarts.init(ref.value);
+        return inst;
+      }
+
       /**
-       * 饼图尺寸保持原样；标签拉到左右预留空白区，减少挤在饼旁重叠。
-       * 左右扇区引导线长，上下扇区先短径向再水平拉到侧边。
+       * 按「整张卡片画布」宽高定位标签到左右预留空白（不是饼图自身包围盒）。
+       * 左右扇区引导线长，上下扇区短径向后再水平拉到侧栏。
        */
-      function pieSideGutterLabelLayout(topPad = 36, bottomPad = 28) {
+      function makePieSideGutterLabelLayout(chart, topPad = 36, bottomPad = 28) {
         return (params) => {
-          const host = params.rect;
-          if (!host || !params.labelRect || !params.labelLinePoints) {
+          if (!chart || !params?.labelRect || !params?.labelLinePoints) {
             return { hideOverlap: true, moveOverlap: 'shiftY' };
           }
-          const points = params.labelLinePoints.map((p) => (Array.isArray(p) ? p.slice() : p));
-          const midX = host.x + host.width / 2;
+          const chartW = chart.getWidth();
+          const chartH = chart.getHeight();
+          const midX = chartW / 2;
+          const midY = chartH / 2;
           const h = params.labelRect.height || 14;
-          const w = params.labelRect.width || 40;
+          const w = Math.min(params.labelRect.width || 40, chartW * 0.42);
+          const points = params.labelLinePoints.map((p) => (Array.isArray(p) ? p.slice() : p));
           const sx = points[0][0];
           const sy = points[0][1];
           const dx = sx - midX;
-          const dy = sy - (host.y + host.height / 2);
+          const dy = sy - midY;
           const dist = Math.hypot(dx, dy) || 1;
           const ux = dx / dist;
           const uy = dy / dist;
-          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.75;
+          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.7;
           const preferLeft = dx < 0;
-          const topBound = host.y + topPad;
-          const bottomBound = host.y + host.height - bottomPad;
+          const topBound = topPad;
+          const bottomBound = chartH - bottomPad;
 
-          // 左右长、上下短
-          const len1 = isSide ? 34 : 8;
-
-          let elbowX = sx + ux * len1;
+          // 径向段：左右长、上下短；终点再水平拉到卡片左右空白
+          const len1 = isSide ? 20 : 6;
+          const elbowX = sx + ux * len1;
           let elbowY = sy + uy * len1;
           elbowY = Math.max(topBound + 2, Math.min(elbowY, bottomBound - 2));
 
-          // 标签落到左右侧预留区
-          const sidePad = 4;
-          let x = preferLeft ? host.x + sidePad : host.x + host.width - sidePad - w;
+          const sidePad = 8;
+          let x = preferLeft ? sidePad : chartW - sidePad - w;
           let y = elbowY - h / 2;
           if (y < topBound) y = topBound;
           if (y + h > bottomBound) y = Math.max(topBound, bottomBound - h);
@@ -1395,40 +1406,25 @@ const App = {
           };
         };
       }
-      /** 饼图恢复原尺寸；标签占用左右空白 */
-      const pieLayout = {
-        radius: ['36%', '62%'],
-        center: ['50%', '54%'],
-        avoidLabelOverlap: true,
-        minShowLabelAngle: 2,
-        label: {
-          formatter: '{b}\n{d}%',
-          fontSize: 11,
-          lineHeight: 14,
-        },
-        labelLine: { length: 20, length2: 12, smooth: false },
-        labelLayout: pieSideGutterLabelLayout(34, 24),
-      };
-      const pieWithLegendLayout = {
-        ...pieLayout,
-        center: ['50%', '50%'],
-        radius: ['34%', '58%'],
-        labelLayout: pieSideGutterLabelLayout(34, 40),
-      };
-      const pieLegendBottom = {
-        bottom: 4,
-        itemGap: 12,
-      };
 
-      function initChart(inst, ref, reinit) {
-        if (!ref.value) return null;
-        if (inst && reinit) {
-          inst.dispose();
-          inst = null;
-        }
-        if (!inst) inst = echarts.init(ref.value);
-        return inst;
+      function pieSeriesBase(chart, { topPad = 34, bottomPad = 24, center = ['50%', '54%'], radius = ['36%', '62%'] } = {}) {
+        return {
+          type: 'pie',
+          radius,
+          center,
+          avoidLabelOverlap: true,
+          minShowLabelAngle: 2,
+          label: {
+            formatter: '{b}\n{d}%',
+            fontSize: 11,
+            lineHeight: 14,
+          },
+          labelLine: { length: 12, length2: 8, smooth: false },
+          labelLayout: makePieSideGutterLabelLayout(chart, topPad, bottomPad),
+        };
       }
+
+      const pieLegendBottom = { bottom: 4, itemGap: 12 };
 
       if (barChartRef.value) {
         barChart = initChart(barChart, barChartRef, forceReinit);
@@ -1500,9 +1496,13 @@ const App = {
             },
             {
               id: 'projectPie',
-              type: 'pie',
               z: 10,
-              ...pieWithLegendLayout,
+              ...pieSeriesBase(proportionChart, {
+                topPad: 34,
+                bottomPad: 42,
+                center: ['50%', '50%'],
+                radius: ['34%', '58%'],
+              }),
               data: pieData.length ? pieData : projectPiePlaceholder(),
             },
           ],
@@ -1534,10 +1534,9 @@ const App = {
           title: { ...chartTitle, text: '采样省份分布（BRMS）' },
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
           series: [{
-            type: 'pie',
-            ...pieLayout,
+            ...pieSeriesBase(provinceChart),
             data: provData.length ? provData : [{ name: 'unknown', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { ...pieLayout.label, formatter: '{b}\n{c}' },
+            label: { formatter: '{b}\n{c}', fontSize: 11, lineHeight: 14 },
           }],
         });
         provinceChart?.resize();
@@ -1554,10 +1553,9 @@ const App = {
           title: { ...chartTitle, text: '核酸 / 非核酸样本（BRMS）' },
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
           series: [{
-            type: 'pie',
-            ...pieLayout,
+            ...pieSeriesBase(kindChart),
             data: kindData.length ? kindData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { ...pieLayout.label, formatter: '{b}\n{c}' },
+            label: { formatter: '{b}\n{c}', fontSize: 11, lineHeight: 14 },
           }],
         });
         kindChart?.resize();
@@ -1594,12 +1592,13 @@ const App = {
           },
           tooltip: { trigger: 'item', formatter: '{b}: {c} 样本 ({d}%)' },
           series: [{
-            type: 'pie',
-            ...pieLayout,
-            center: ['50%', '56%'],
-            labelLayout: pieSideGutterLabelLayout(44, 22),
+            ...pieSeriesBase(seqChart, {
+              topPad: 44,
+              bottomPad: 22,
+              center: ['50%', '56%'],
+            }),
             data: seqData.length ? seqData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { ...pieLayout.label, formatter: '{b}\n{c}' },
+            label: { formatter: '{b}\n{c}', fontSize: 11, lineHeight: 14 },
           }],
         });
         seqChart?.resize();
