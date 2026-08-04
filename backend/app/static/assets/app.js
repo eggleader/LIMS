@@ -1351,10 +1351,10 @@ const App = {
       }
 
       /**
-       * 标签略向左右空白延伸：落在饼外缘与卡片边之间（约 35% 空隙处），
-       * 不贴边、不挤饼，避免文字被裁切。
+       * 引导线围绕饼周：左右略长、上下略短；标签靠近扇区，仅略偏两侧。
+       * 名称与百分比同一行。
        */
-      function makePieSideGutterLabelLayout(chart, topPad = 36, bottomPad = 28) {
+      function makePieAroundLabelLayout(chart, topPad = 28, bottomPad = 20) {
         return (params) => {
           if (!chart || !params?.labelRect || !params?.labelLinePoints) {
             return { hideOverlap: true, moveOverlap: 'shiftY' };
@@ -1364,7 +1364,7 @@ const App = {
           const midX = chartW / 2;
           const midY = chartH / 2;
           const h = params.labelRect.height || 14;
-          const w = Math.min(params.labelRect.width || 40, chartW * 0.34);
+          const w = params.labelRect.width || 40;
           const points = params.labelLinePoints.map((p) => (Array.isArray(p) ? p.slice() : p));
           const sx = points[0][0];
           const sy = points[0][1];
@@ -1373,37 +1373,22 @@ const App = {
           const dist = Math.hypot(dx, dy) || 1;
           const ux = dx / dist;
           const uy = dy / dist;
-          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.7;
           const preferLeft = dx < 0;
-          const topBound = topPad;
-          const bottomBound = chartH - bottomPad;
+          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.75;
 
-          const len1 = isSide ? 14 : 6;
+          // 贴饼周：左右稍长，上下短
+          const len1 = isSide ? 16 : 7;
+          const len2 = isSide ? 10 : 5;
           const elbowX = sx + ux * len1;
-          let elbowY = sy + uy * len1;
-          elbowY = Math.max(topBound + 2, Math.min(elbowY, bottomBound - 2));
+          const elbowY = sy + uy * len1;
+          const endX0 = elbowX + (preferLeft ? -len2 : len2);
+          const endY0 = elbowY;
 
-          const pieOuterR = (Math.min(chartW, chartH) / 2) * 0.62;
-          const edgePad = 16;
-          const gapFromPie = 10;
-          let x;
-          if (preferLeft) {
-            const zoneRight = midX - pieOuterR - gapFromPie;
-            const zoneLeft = edgePad;
-            const slack = zoneRight - zoneLeft - w;
-            x = slack > 0 ? zoneLeft + slack * 0.35 : zoneRight - w;
-            x = Math.max(edgePad, Math.min(x, zoneRight - w));
-          } else {
-            const zoneLeft = midX + pieOuterR + gapFromPie;
-            const zoneRight = chartW - edgePad;
-            const slack = zoneRight - zoneLeft - w;
-            x = slack > 0 ? zoneLeft + slack * 0.35 : zoneLeft;
-            x = Math.max(zoneLeft, Math.min(x, zoneRight - w));
-          }
-
-          let y = elbowY - h / 2;
-          if (y < topBound) y = topBound;
-          if (y + h > bottomBound) y = Math.max(topBound, bottomBound - h);
+          let x = preferLeft ? endX0 - w : endX0;
+          let y = endY0 - h / 2;
+          const pad = 10;
+          x = Math.max(pad, Math.min(x, chartW - pad - w));
+          y = Math.max(topPad, Math.min(y, chartH - bottomPad - h));
 
           const endX = preferLeft ? x + w : x;
           const endY = y + h / 2;
@@ -1422,7 +1407,7 @@ const App = {
         };
       }
 
-      function pieSeriesBase(chart, { topPad = 34, bottomPad = 24, center = ['50%', '54%'], radius = ['36%', '62%'] } = {}) {
+      function pieSeriesBase(chart, { topPad = 28, bottomPad = 20, center = ['50%', '54%'], radius = ['36%', '62%'] } = {}) {
         return {
           type: 'pie',
           radius,
@@ -1430,12 +1415,11 @@ const App = {
           avoidLabelOverlap: true,
           minShowLabelAngle: 2,
           label: {
-            formatter: '{b}\n{d}%',
+            formatter: '{b} {d}%',
             fontSize: 11,
-            lineHeight: 14,
           },
-          labelLine: { length: 12, length2: 8, smooth: false },
-          labelLayout: makePieSideGutterLabelLayout(chart, topPad, bottomPad),
+          labelLine: { length: 14, length2: 8, smooth: 0.2 },
+          labelLayout: makePieAroundLabelLayout(chart, topPad, bottomPad),
         };
       }
 
@@ -1551,7 +1535,7 @@ const App = {
           series: [{
             ...pieSeriesBase(provinceChart),
             data: provData.length ? provData : [{ name: 'unknown', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{c}', fontSize: 11, lineHeight: 14 },
+            label: { formatter: '{b} {c}', fontSize: 11 },
           }],
         });
         provinceChart?.resize();
@@ -1570,7 +1554,7 @@ const App = {
           series: [{
             ...pieSeriesBase(kindChart),
             data: kindData.length ? kindData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{c}', fontSize: 11, lineHeight: 14 },
+            label: { formatter: '{b} {c}', fontSize: 11 },
           }],
         });
         kindChart?.resize();
@@ -1613,7 +1597,7 @@ const App = {
               center: ['50%', '56%'],
             }),
             data: seqData.length ? seqData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{c}', fontSize: 11, lineHeight: 14 },
+            label: { formatter: '{b} {c}', fontSize: 11 },
           }],
         });
         seqChart?.resize();
