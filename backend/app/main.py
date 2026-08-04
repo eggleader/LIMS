@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.admin_routes import router as admin_router
 from app.api.auth_routes import router as auth_router
 from app.api.brms_routes import router as brms_router
+from app.api.conversion_routes import router as conversion_router
 from app.api.dcslims_routes import router as dcslims_router
 from app.api.hub_routes import router as hub_router
 from app.api.project_routes import router as project_router
@@ -88,6 +89,7 @@ app.include_router(zblims_router)
 app.include_router(dcslims_router)
 app.include_router(species_class_router)
 app.include_router(import_log_router)
+app.include_router(conversion_router)
 
 if VENDOR_DIR.is_dir():
     app.mount("/vendor", StaticFiles(directory=VENDOR_DIR), name="vendor")

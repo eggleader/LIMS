@@ -1,0 +1,52 @@
+"""BRMS 入库表格转换相关响应模型。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class TemplateInfo(BaseModel):
+    file_name: str
+    template_id: str
+    sample_type: str
+    sample_subtype: str
+    container_type: str
+    container_spec: str
+    species_name: str | None = None
+    required_fields: list[str] = Field(default_factory=list)
+    headers_cn: list[str] = Field(default_factory=list)
+
+
+class ContainerOptions(BaseModel):
+    container_types: list[str]
+    container_specs: list[str]
+    sample_types: list[str]
+
+
+class SampleGroup(BaseModel):
+    container_type: str
+    container_spec: str
+    sample_type: str
+    row_count: int
+    matched_templates: list[TemplateInfo] = Field(default_factory=list)
+
+
+class AnalyzeResponse(BaseModel):
+    file_name: str
+    sheet_name: str
+    total_rows: int
+    skipped_example_rows: int = 0
+    groups: list[SampleGroup] = Field(default_factory=list)
+    all_matched_templates: list[TemplateInfo] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    preview_rows: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ConvertResultMeta(BaseModel):
+    template_file: str
+    output_file: str
+    converted_rows: int
+    skipped_rows: int = 0
+    warnings: list[str] = Field(default_factory=list)

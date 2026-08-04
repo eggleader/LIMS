@@ -6,6 +6,7 @@ const MODULES = {
   brms: { title: 'BRMS 样本登记', color: '#1a5fb4', desc: '华大送样表（核酸/非核酸），样本名称唯一；支持手动录入与批量导入后编辑确认' },
   zblims: { title: 'ZBLIMS 提取质检', color: '#e6a23c', desc: 'SPRT 提取表，按客户样本名称关联 BRMS' },
   dcslims: { title: 'DCSLIMS 测序交付', color: '#67c23a', desc: '测序数据表，含加测状态/加测样品编号；同一样品可多条测序记录' },
+  conversion: { title: '文件转换', color: '#0f766e', desc: '华大送样表 → BRMS 入库表；按容器类型/规格与样本类型匹配模板后转换下载' },
 };
 
 /** 各模块模板下载（由 example/ 与官方华大表生成，见 scripts/generate_import_templates.py） */
@@ -296,7 +297,8 @@ async function api(path, opts = {}) {
 async function apiBlob(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   if (token()) headers.Authorization = 'Bearer ' + token();
-  if (opts.body && typeof opts.body === 'object') {
+  if (opts.body instanceof FormData) delete headers['Content-Type'];
+  else if (opts.body && typeof opts.body === 'object') {
     headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(opts.body);
   }
@@ -311,6 +313,17 @@ async function apiBlob(path, opts = {}) {
     throw new Error(msg);
   }
   return res.blob();
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'download.xlsx';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 const App = {
@@ -380,6 +393,146 @@ const App = {
       manualOpen: false,
       manualRow: {},
     });
+
+    /** 文件转换工具：华大送样表 → BRMS 入库表 */
+    const conv = reactive({
+      mode: 'auto', // auto | manual
+      file: null,
+      fileList: [],
+      analyzing: false,
+      converting: false,
+      analyze: null,
+      selectedTemplate: null,
+      containerType: null,
+      containerSpec: null,
+      sampleType: null,
+      options: { container_types: [], container_specs: [], sample_types: [] },
+      filteredTemplates: [],
+      filterLoading: false,
+    });
+
+    function resetConversion() {
+      conv.file = null;
+      conv.fileList = [];
+      conv.analyzing = false;
+      conv.converting = false;
+      conv.analyze = null;
+      conv.selectedTemplate = null;
+      conv.filteredTemplates = [];
+    }
+
+    async function loadConversionOptions() {
+      try {
+        conv.options = await api('/api/conversion/container-options');
+      } catch (e) {
+        ElementPlus.ElMessage.error(e.message || '加载容器选项失败');
+      }
+    }
+
+    async function refreshManualTemplates() {
+      conv.filterLoading = true;
+      conv.selectedTemplate = null;
+      try {
+        const q = new URLSearchParams();
+        if (conv.containerType) q.set('container_type', conv.containerType);
+        if (conv.containerSpec) q.set('container_spec', conv.containerSpec);
+        if (conv.sampleType) q.set('sample_type', conv.sampleType);
+        const qs = q.toString();
+        conv.filteredTemplates = await api('/api/conversion/templates' + (qs ? '?' + qs : ''));
+      } catch (e) {
+        ElementPlus.ElMessage.error(e.message || '筛选模板失败');
+        conv.filteredTemplates = [];
+      } finally {
+        conv.filterLoading = false;
+      }
+    }
+
+    function onConvFileChange(uploadFile) {
+      conv.file = uploadFile?.raw || null;
+      conv.analyze = null;
+      conv.selectedTemplate = null;
+      if (conv.mode === 'auto' && conv.file) analyzeConversionFile();
+    }
+
+    function onConvFileRemove() {
+      conv.file = null;
+      conv.fileList = [];
+      conv.analyze = null;
+      conv.selectedTemplate = null;
+    }
+
+    async function analyzeConversionFile() {
+      if (!conv.file) {
+        ElementPlus.ElMessage.warning('请先上传送样表格');
+        return;
+      }
+      conv.analyzing = true;
+      conv.selectedTemplate = null;
+      try {
+        const fd = new FormData();
+        fd.append('file', conv.file);
+        conv.analyze = await api('/api/conversion/analyze', { method: 'POST', body: fd });
+        const matched = conv.analyze.all_matched_templates || [];
+        if (matched.length === 1) conv.selectedTemplate = matched[0].file_name;
+        else if ((conv.analyze.groups || []).length === 1 && (conv.analyze.groups[0].matched_templates || []).length === 1) {
+          conv.selectedTemplate = conv.analyze.groups[0].matched_templates[0].file_name;
+        }
+        if ((conv.analyze.warnings || []).length) {
+          ElementPlus.ElMessage.warning(conv.analyze.warnings[0]);
+        } else if (!matched.length) {
+          ElementPlus.ElMessage.warning('未匹配到入库模板，可切换到「手动筛选」选择');
+        } else {
+          ElementPlus.ElMessage.success(`识别到 ${conv.analyze.total_rows} 行，候选模板 ${matched.length} 个`);
+        }
+      } catch (e) {
+        conv.analyze = null;
+        ElementPlus.ElMessage.error(e.message || '解析失败');
+      } finally {
+        conv.analyzing = false;
+      }
+    }
+
+    function templateLabel(t) {
+      if (!t) return '';
+      const sp = t.species_name ? ` · ${t.species_name}` : '';
+      return `${t.template_id} · ${t.sample_type}/${t.sample_subtype} · ${t.container_type}/${t.container_spec}${sp}`;
+    }
+
+    function selectConvTemplate(fileName) {
+      conv.selectedTemplate = fileName;
+    }
+
+    async function runConversion() {
+      if (!conv.file) {
+        ElementPlus.ElMessage.warning('请先上传送样表格');
+        return;
+      }
+      if (!conv.selectedTemplate) {
+        ElementPlus.ElMessage.warning('请先确认入库模板');
+        return;
+      }
+      conv.converting = true;
+      try {
+        const fd = new FormData();
+        fd.append('file', conv.file);
+        fd.append('template_file', conv.selectedTemplate);
+        fd.append('only_matching_rows', 'true');
+        const blob = await apiBlob('/api/conversion/convert', { method: 'POST', body: fd });
+        const base = (conv.selectedTemplate || 'BRMS入库').replace(/\.xlsx$/i, '');
+        downloadBlob(blob, `转换结果-${base}.xlsx`);
+        ElementPlus.ElMessage.success('转换完成，已开始下载');
+      } catch (e) {
+        ElementPlus.ElMessage.error(e.message || '转换失败');
+      } finally {
+        conv.converting = false;
+      }
+    }
+
+    function onConvModeChange() {
+      conv.analyze = null;
+      conv.selectedTemplate = null;
+      if (conv.mode === 'manual') refreshManualTemplates();
+    }
 
     const moduleRecords = ref({ brms: [], zblims: [], dcslims: [], labexp: [] });
     const recordsTotal = ref({ brms: 0, zblims: 0, dcslims: 0, labexp: 0 });
@@ -1421,6 +1574,11 @@ const App = {
       resetModFilter();
       if (m === 'hub') refreshHubDashboard();
       if (m === 'admin' && admin.enterAdmin) admin.enterAdmin();
+      if (m === 'conversion') {
+        resetConversion();
+        loadConversionOptions();
+        if (conv.mode === 'manual') refreshManualTemplates();
+      }
       if (['brms', 'zblims', 'dcslims', 'labexp'].includes(m)) {
         resetRecordsQuery();
         loadModuleExcelColumns(m);
@@ -2251,6 +2409,9 @@ const App = {
       analytics, analyticsYearHint, projects, importProject, loadProjects, createProject,
       hubSampleName, hubData, hubLoading, loadHubSample, openHubLookup, loadAnalytics,
       searchNames, nameSuggestions, hubSearchItems,
+      conv, resetConversion, loadConversionOptions, refreshManualTemplates,
+      onConvFileChange, onConvFileRemove, analyzeConversionFile, templateLabel,
+      selectConvTemplate, runConversion, onConvModeChange,
       uploadOpen, openUpload, mod, previewColumns, selectedPreviewCount, brmsDupSummary,
       brmsPerRowSubmitted, brmsKindSummary, isMixedPoolImport, previewTruncated, importDupSummary, importRowWillImport,
       importPreviewTab, importPreviewTabCounts, importPreviewDisplayRows, liveImportPlan,
@@ -2318,6 +2479,7 @@ const App = {
       <div class="nav-item" :class="{active: page==='brms'}" @click="goModule('brms')">BRMS</div>
       <div class="nav-item" :class="{active: page==='zblims'}" @click="goModule('zblims')">ZBLIMS</div>
       <div class="nav-item" :class="{active: page==='dcslims'}" @click="goModule('dcslims')">DCSLIMS</div>
+      <div class="nav-item conv-nav" :class="{active: page==='conversion'}" @click="goModule('conversion')">文件转换</div>
       <div v-if="canManageSystem || canManageUsers" class="nav-divider">系统</div>
       <div v-if="canManageSystem || canManageUsers" class="nav-item admin-nav" :class="{active: page==='admin'}" @click="goModule('admin')">系统管理</div>
     </aside>
@@ -2688,6 +2850,132 @@ const App = {
               <el-button type="primary" :loading="projectDialog.saving" @click="saveProjectDialog">{{ projectDialog.mode==='create'?'创建':'保存' }}</el-button>
             </template>
           </el-dialog>
+        </template>
+
+        <!-- 文件转换工具 -->
+        <template v-if="page==='conversion'">
+          <div class="module-panel conversion">
+            <h4>华大送样表 → BRMS 入库表</h4>
+            <div class="conv-body">
+              <p class="conv-desc">
+                按「样本容器类型 + 样本容器规格」优先匹配入库模板；DNA/RNA 再按样本类型收窄。
+                孔板按 X-1、X-2… 编排，每板 96 孔（A1–H12）。红色字段为模板必填项。
+              </p>
+
+              <el-radio-group v-model="conv.mode" style="margin-bottom:16px" @change="onConvModeChange">
+                <el-radio-button value="auto">上传自动识别</el-radio-button>
+                <el-radio-button value="manual">预选容器后选模板</el-radio-button>
+              </el-radio-group>
+
+              <div v-if="conv.mode==='manual'" class="conv-filter-bar">
+                <el-select v-model="conv.containerType" clearable filterable placeholder="样本容器类型" style="width:160px" @change="refreshManualTemplates">
+                  <el-option v-for="t in conv.options.container_types" :key="t" :label="t" :value="t" />
+                </el-select>
+                <el-select v-model="conv.containerSpec" clearable filterable placeholder="样本容器规格" style="width:140px" @change="refreshManualTemplates">
+                  <el-option v-for="s in conv.options.container_specs" :key="s" :label="s" :value="s" />
+                </el-select>
+                <el-select v-model="conv.sampleType" clearable filterable placeholder="样本类型（可选）" style="width:160px" @change="refreshManualTemplates">
+                  <el-option v-for="t in conv.options.sample_types" :key="t" :label="t" :value="t" />
+                </el-select>
+                <el-button :loading="conv.filterLoading" @click="refreshManualTemplates">刷新模板</el-button>
+              </div>
+
+              <el-upload
+                drag
+                :auto-upload="false"
+                :limit="1"
+                accept=".xlsx,.xls"
+                v-model:file-list="conv.fileList"
+                :on-change="onConvFileChange"
+                :on-remove="onConvFileRemove"
+                style="margin-bottom:16px"
+              >
+                <div class="el-upload__text">将华大送样表格拖到此处，或 <em>点击上传</em></div>
+                <template #tip>
+                  <div class="el-upload__tip">支持「核酸送样表格 / 送样表格」；示例行自动跳过</div>
+                </template>
+              </el-upload>
+
+              <div v-if="conv.mode==='auto'" style="margin-bottom:12px">
+                <el-button type="primary" :loading="conv.analyzing" :disabled="!conv.file" @click="analyzeConversionFile">识别模板</el-button>
+              </div>
+
+              <div v-if="conv.mode==='auto' && conv.analyze" class="conv-analyze">
+                <el-alert
+                  type="info"
+                  :closable="false"
+                  show-icon
+                  style="margin-bottom:12px"
+                  :title="`文件 ${conv.analyze.file_name} · 有效 ${conv.analyze.total_rows} 行` + (conv.analyze.skipped_example_rows ? `（跳过示例 ${conv.analyze.skipped_example_rows} 行）` : '')"
+                />
+                <el-alert
+                  v-for="(w, i) in (conv.analyze.warnings || [])"
+                  :key="'w'+i"
+                  type="warning"
+                  :closable="false"
+                  :title="w"
+                  style="margin-bottom:8px"
+                />
+                <h5 style="margin:12px 0 8px">样本分组与候选模板</h5>
+                <el-table :data="conv.analyze.groups || []" size="small" border style="margin-bottom:12px">
+                  <el-table-column prop="container_type" label="容器类型" width="110" />
+                  <el-table-column prop="container_spec" label="容器规格" width="100" />
+                  <el-table-column prop="sample_type" label="样本类型" width="100" />
+                  <el-table-column prop="row_count" label="行数" width="70" />
+                  <el-table-column label="候选模板">
+                    <template #default="{row}">
+                      <el-tag
+                        v-for="t in row.matched_templates"
+                        :key="t.file_name"
+                        :type="conv.selectedTemplate===t.file_name ? 'success' : 'info'"
+                        class="conv-tpl-tag"
+                        style="cursor:pointer;margin:2px"
+                        @click="selectConvTemplate(t.file_name)"
+                      >{{ templateLabel(t) }}</el-tag>
+                      <span v-if="!(row.matched_templates||[]).length" style="color:#f56c6c">无匹配</span>
+                    </template>
+                  </el-table-column>
+                </el-table>
+                <el-table v-if="(conv.analyze.preview_rows||[]).length" :data="conv.analyze.preview_rows" size="small" border max-height="240">
+                  <el-table-column prop="客户样本名称" label="客户样本名称" min-width="140" />
+                  <el-table-column prop="样本容器类型" label="容器类型" width="100" />
+                  <el-table-column prop="样本容器规格" label="规格" width="90" />
+                  <el-table-column prop="样本类型" label="样本类型" width="90" />
+                  <el-table-column prop="体积" label="体积" width="90" />
+                  <el-table-column prop="物种来源" label="物种来源" width="110" />
+                </el-table>
+              </div>
+
+              <div v-if="conv.mode==='manual'" class="conv-manual-list" v-loading="conv.filterLoading">
+                <h5 style="margin:8px 0">符合条件的模板（{{ conv.filteredTemplates.length }}）</h5>
+                <el-empty v-if="!conv.filteredTemplates.length" description="请选择容器类型/规格以筛选模板" :image-size="64" />
+                <el-radio-group v-else v-model="conv.selectedTemplate" class="conv-tpl-radios">
+                  <el-radio
+                    v-for="t in conv.filteredTemplates"
+                    :key="t.file_name"
+                    :value="t.file_name"
+                    class="conv-tpl-radio"
+                  >
+                    <div>
+                      <div>{{ templateLabel(t) }}</div>
+                      <div class="conv-tpl-req">必填：{{ (t.required_fields||[]).join('、') || '—' }}</div>
+                    </div>
+                  </el-radio>
+                </el-radio-group>
+              </div>
+
+              <div class="wizard-actions" style="justify-content:flex-start;margin-top:20px">
+                <el-button
+                  type="primary"
+                  :loading="conv.converting"
+                  :disabled="!conv.file || !conv.selectedTemplate"
+                  @click="runConversion"
+                >确认转换并下载</el-button>
+                <el-tag v-if="conv.selectedTemplate" type="success" style="margin-left:8px">已选：{{ conv.selectedTemplate }}</el-tag>
+                <el-button style="margin-left:8px" @click="resetConversion()">重置</el-button>
+              </div>
+            </div>
+          </div>
         </template>
 
         <!-- 模块：数据总览表 -->
