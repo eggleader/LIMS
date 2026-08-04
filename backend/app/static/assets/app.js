@@ -1338,68 +1338,51 @@ const App = {
       const a = analytics.value;
       const colors = { brms: '#1a5fb4', zblims: '#e6a23c', dcslims: '#67c23a' };
 
-      const chartTitle = {
-        left: 'center',
-        top: 2,
-        textStyle: { fontSize: 14, fontWeight: 600 },
-        padding: [0, 0, 2, 0],
-      };
+      const chartTitle = { left: 'center', textStyle: { fontSize: 14, fontWeight: 600 } };
       /**
-       * 标签：左右扇区引导线长、上下短；不把饼图挤小。
-       * 标签可用饼外两侧空隙，但不要紧贴容器最边缘。
+       * 饼图尺寸保持原样；标签拉到左右预留空白区，减少挤在饼旁重叠。
+       * 左右扇区引导线长，上下扇区先短径向再水平拉到侧边。
        */
-      function pieAdaptiveLabelLayout(topPad = 28, bottomPad = 22) {
+      function pieSideGutterLabelLayout(topPad = 36, bottomPad = 28) {
         return (params) => {
           const host = params.rect;
-          if (!host || !params.labelRect) return null;
+          if (!host || !params.labelRect || !params.labelLinePoints) {
+            return { hideOverlap: true, moveOverlap: 'shiftY' };
+          }
+          const points = params.labelLinePoints.map((p) => (Array.isArray(p) ? p.slice() : p));
           const midX = host.x + host.width / 2;
-          const midY = host.y + host.height / 2;
           const h = params.labelRect.height || 14;
           const w = params.labelRect.width || 40;
-          const topBound = host.y + topPad;
-          const bottomBound = host.y + host.height - bottomPad;
-          const edgePad = 6;
-
-          let points = params.labelLinePoints;
-          if (!points || points.length < 3) return null;
-          points = points.map((p) => (Array.isArray(p) ? p.slice() : p));
-
           const sx = points[0][0];
           const sy = points[0][1];
           const dx = sx - midX;
-          const dy = sy - midY;
+          const dy = sy - (host.y + host.height / 2);
           const dist = Math.hypot(dx, dy) || 1;
           const ux = dx / dist;
           const uy = dy / dist;
-          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.85;
+          const isSide = Math.abs(dx) >= Math.abs(dy) * 0.75;
           const preferLeft = dx < 0;
+          const topBound = host.y + topPad;
+          const bottomBound = host.y + host.height - bottomPad;
 
           // 左右长、上下短
-          const len1 = isSide ? 36 : 5;
-          const len2 = isSide ? 22 : 3;
+          const len1 = isSide ? 34 : 8;
 
           let elbowX = sx + ux * len1;
           let elbowY = sy + uy * len1;
           elbowY = Math.max(topBound + 2, Math.min(elbowY, bottomBound - 2));
-          points[1][0] = elbowX;
-          points[1][1] = elbowY;
 
-          const horiz = (preferLeft ? -1 : 1) * len2;
-          let endX = elbowX + horiz;
-          let endY = elbowY;
-
-          let x = preferLeft ? endX - w : endX;
-          let y = endY - h / 2;
-
-          x = Math.max(host.x + edgePad, Math.min(x, host.x + host.width - edgePad - w));
+          // 标签落到左右侧预留区
+          const sidePad = 4;
+          let x = preferLeft ? host.x + sidePad : host.x + host.width - sidePad - w;
+          let y = elbowY - h / 2;
           if (y < topBound) y = topBound;
           if (y + h > bottomBound) y = Math.max(topBound, bottomBound - h);
 
-          endX = preferLeft ? x + w : x;
-          endY = y + h / 2;
-          points[2][0] = endX;
-          points[2][1] = endY;
-          points[1][1] = endY;
+          const endX = preferLeft ? x + w : x;
+          const endY = y + h / 2;
+          points[1] = [elbowX, endY];
+          points[2] = [endX, endY];
 
           return {
             x,
@@ -1407,34 +1390,34 @@ const App = {
             align: preferLeft ? 'right' : 'left',
             verticalAlign: 'middle',
             labelLinePoints: points,
+            hideOverlap: true,
+            moveOverlap: 'shiftY',
           };
         };
       }
-      /** 饼图尽量铺满绘图区（对齐第一列柱状图的空间利用率） */
+      /** 饼图恢复原尺寸；标签占用左右空白 */
       const pieLayout = {
-        radius: ['52%', '88%'],
-        center: ['50%', '52%'],
+        radius: ['36%', '62%'],
+        center: ['50%', '54%'],
         avoidLabelOverlap: true,
         minShowLabelAngle: 2,
         label: {
           formatter: '{b}\n{d}%',
           fontSize: 11,
           lineHeight: 14,
-          distanceToLabelLine: 2,
         },
-        labelLine: { length: 24, length2: 14, smooth: 0.1 },
-        labelLayout: pieAdaptiveLabelLayout(30, 24),
+        labelLine: { length: 20, length2: 12, smooth: false },
+        labelLayout: pieSideGutterLabelLayout(34, 24),
       };
       const pieWithLegendLayout = {
         ...pieLayout,
-        center: ['50%', '47%'],
-        radius: ['48%', '82%'],
-        labelLayout: pieAdaptiveLabelLayout(30, 40),
+        center: ['50%', '50%'],
+        radius: ['34%', '58%'],
+        labelLayout: pieSideGutterLabelLayout(34, 40),
       };
       const pieLegendBottom = {
-        bottom: 6,
-        itemGap: 16,
-        padding: [4, 8, 0, 8],
+        bottom: 4,
+        itemGap: 12,
       };
 
       function initChart(inst, ref, reinit) {
@@ -1613,9 +1596,8 @@ const App = {
           series: [{
             type: 'pie',
             ...pieLayout,
-            center: ['50%', '54%'],
-            radius: ['50%', '86%'],
-            labelLayout: pieAdaptiveLabelLayout(44, 22),
+            center: ['50%', '56%'],
+            labelLayout: pieSideGutterLabelLayout(44, 22),
             data: seqData.length ? seqData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
             label: { ...pieLayout.label, formatter: '{b}\n{c}' },
           }],
