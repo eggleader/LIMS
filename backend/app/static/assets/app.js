@@ -1351,8 +1351,7 @@ const App = {
       }
 
       /**
-       * 引导线围绕饼周：左右略长、上下略短；标签靠近扇区，仅略偏两侧。
-       * 名称与百分比同一行。
+       * 引导线贴饼周；x/y 取线末端锚点，文字紧贴线端（align 相对该点）。
        */
       function makePieAroundLabelLayout(chart, topPad = 28, bottomPad = 20) {
         return (params) => {
@@ -1376,24 +1375,25 @@ const App = {
           const preferLeft = dx < 0;
           const isSide = Math.abs(dx) >= Math.abs(dy) * 0.75;
 
-          // 贴饼周：左右稍长，上下短
-          const len1 = isSide ? 16 : 7;
-          const len2 = isSide ? 10 : 5;
+          const len1 = isSide ? 14 : 6;
+          const len2 = isSide ? 8 : 4;
           const elbowX = sx + ux * len1;
           const elbowY = sy + uy * len1;
-          const endX0 = elbowX + (preferLeft ? -len2 : len2);
-          const endY0 = elbowY;
+          let x = elbowX + (preferLeft ? -len2 : len2);
+          let y = elbowY;
 
-          let x = preferLeft ? endX0 - w : endX0;
-          let y = endY0 - h / 2;
-          const pad = 10;
-          x = Math.max(pad, Math.min(x, chartW - pad - w));
-          y = Math.max(topPad, Math.min(y, chartH - bottomPad - h));
+          const pad = 8;
+          if (preferLeft) {
+            // align:right → x 是文字右缘，需留出宽度
+            x = Math.max(pad + w, Math.min(x, chartW - pad));
+          } else {
+            // align:left → x 是文字左缘
+            x = Math.max(pad, Math.min(x, chartW - pad - w));
+          }
+          y = Math.max(topPad + h / 2, Math.min(y, chartH - bottomPad - h / 2));
 
-          const endX = preferLeft ? x + w : x;
-          const endY = y + h / 2;
-          points[1] = [elbowX, endY];
-          points[2] = [endX, endY];
+          points[1] = [elbowX, y];
+          points[2] = [x, y];
 
           return {
             x,
@@ -1418,7 +1418,7 @@ const App = {
             formatter: '{b} {d}%',
             fontSize: 11,
           },
-          labelLine: { length: 14, length2: 8, smooth: 0.2 },
+          labelLine: { length: 12, length2: 6, smooth: 0.2 },
           labelLayout: makePieAroundLabelLayout(chart, topPad, bottomPad),
         };
       }
