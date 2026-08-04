@@ -585,6 +585,7 @@ const App = {
         conv.result = res;
         downloadBase64Xlsx(res.content_base64, res.output_file || 'BRMS入库.xlsx');
         ElementPlus.ElMessage.success(`转换完成：${res.converted_rows || 0} 行，已开始下载`);
+        ElementPlus.ElMessage.warning(res.guide?.upload_check_reminder || '上传此表前请务必人工检查一遍');
         if (res.guide?.need_manual_check) {
           ElementPlus.ElMessage.warning(res.guide.manual_check_hint || '部分运输信息需手动检查');
         }
@@ -615,6 +616,7 @@ const App = {
         conv.splitResult = res;
         if (res.zip_base64) downloadBase64Zip(res.zip_base64, res.zip_file || 'BRMS入库拆分.zip');
         ElementPlus.ElMessage.success(`拆分完成：生成 ${res.part_count} 个入库表，已下载压缩包`);
+        ElementPlus.ElMessage.warning(res.upload_check_reminder || '上传此表前请务必人工检查一遍');
         if (res.need_manual_check) {
           ElementPlus.ElMessage.warning(res.manual_check_hint || '部分运输信息需手动检查');
         }
@@ -3137,12 +3139,19 @@ const App = {
 
               <div v-if="conv.splitResult" class="conv-result-panel">
                 <h5>拆分转换结果（{{ conv.splitResult.part_count }} 个入库表）</h5>
+                <el-alert
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  style="margin-bottom:12px"
+                  :title="conv.splitResult.upload_check_reminder || '上传此表到 BRMS 前请务必人工检查一遍；发现任何系统 bug 请联系管理员「郭金旦」。'"
+                />
                 <div class="conv-result-meta" style="margin-bottom:12px">
                   共处理 {{ conv.splitResult.total_rows }} 行样本
                   <el-button link type="primary" style="margin-left:8px" @click="downloadBase64Zip(conv.splitResult.zip_base64, conv.splitResult.zip_file)">重新下载压缩包</el-button>
                 </div>
                 <el-alert
-                  v-for="(w, i) in (conv.splitResult.warnings || [])"
+                  v-for="(w, i) in (conv.splitResult.warnings || []).filter(x => x !== conv.splitResult.upload_check_reminder)"
                   :key="'sw'+i"
                   type="warning"
                   :closable="false"
@@ -3166,6 +3175,13 @@ const App = {
                     show-icon
                     :title="part.guide?.brms_upload_tip || ('在BRMS系统中 样本相关信息 选择第' + part.template_id + '个模板上传样本信息')"
                     style="margin:8px 0"
+                  />
+                  <el-alert
+                    type="warning"
+                    :closable="false"
+                    show-icon
+                    style="margin-bottom:8px"
+                    :title="part.guide?.upload_check_reminder || '上传此表前请务必人工检查一遍；发现任何系统 bug 请联系管理员「郭金旦」。'"
                   />
                   <div class="conv-result-meta">
                     模板编号 {{ part.template_id }} · {{ part.template_file }}
@@ -3211,6 +3227,13 @@ const App = {
                   show-icon
                   :title="conv.result.guide?.brms_upload_tip || ('在BRMS系统中 样本相关信息 选择第' + conv.result.template_id + '个模板上传样本信息')"
                   style="margin-bottom:12px"
+                />
+                <el-alert
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  style="margin-bottom:12px"
+                  :title="conv.result.guide?.upload_check_reminder || '上传此表到 BRMS 前请务必人工检查一遍；发现任何系统 bug 请联系管理员「郭金旦」。'"
                 />
                 <div class="conv-result-meta">
                   已转换 {{ conv.result.converted_rows }} 行 · 模板编号 {{ conv.result.template_id }}

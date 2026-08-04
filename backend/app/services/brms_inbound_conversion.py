@@ -50,6 +50,14 @@ SOURCE_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
 
 CONTACT_ADMIN_NAME = "郭金旦"
 NO_TEMPLATE_HINT = f"没有满足要求的入库模板，请勿强行转换，请联系管理员「{CONTACT_ADMIN_NAME}」。"
+UPLOAD_CHECK_REMINDER = (
+    "上传此表到 BRMS 前请务必人工检查一遍；"
+    f"发现任何系统 bug 请联系管理员「{CONTACT_ADMIN_NAME}」。"
+)
+
+# 入库表「溶剂」备选；载液无法匹配时默认「纯水」
+SOLVENT_OPTIONS = ("纯水", "TE", "EB", "无水乙醇", "丙乙醇", "干粉", "AE", "TB", "AVE")
+DEFAULT_SOLVENT = "纯水"
 
 # 表头区标签（用于定位相邻单元格取值）
 _SHIPPING_LABELS = {
@@ -632,10 +640,21 @@ def extract_transport_info(path: Path, sheet_name: str | None = None) -> dict[st
         wb.close()
 
 
+def normalize_solvent(value: Any) -> str:
+    """将送样表「载液」映射为入库「溶剂」备选；无法匹配则默认纯水。"""
+    text = _normalize_text(value)
+    if not text:
+        return DEFAULT_SOLVENT
+    lower_map = {opt.lower(): opt for opt in SOLVENT_OPTIONS}
+    hit = lower_map.get(text.lower())
+    return hit if hit else DEFAULT_SOLVENT
+
+
 def build_convert_guide(template: TemplateMeta, transport_info: dict[str, Any]) -> dict[str, Any]:
     tip = f"在BRMS系统中 样本相关信息 选择第{template.template_id}个模板上传样本信息"
     return {
         "brms_upload_tip": tip,
+        "upload_check_reminder": UPLOAD_CHECK_REMINDER,
         "template_id": template.template_id,
         "template_file": template.file_name,
         "transport": transport_info.get("transport") or {},
@@ -779,7 +798,7 @@ def _build_mapped_row(
         "sample_name": _source_get(row, "客户样本名称"),
         "collection_time": format_collection_time(_source_get(row, "采集时间")),
         "volume_ul": vol_ul,
-        "solvent": _source_get(row, "载液"),
+        "solvent": normalize_solvent(_source_get(row, "载液")),
         "rnase": "否",
         "test_method": "Qubit 3.0",
         "total_ug": total_ug,
@@ -918,6 +937,7 @@ def convert_to_inbound(
     guide = build_convert_guide(template, transport_info)
     if guide.get("need_manual_check"):
         warnings.append(guide["manual_check_hint"])
+    warnings.append(UPLOAD_CHECK_REMINDER)
 
     out_name = f"BRMS入库-{template.template_id}-{template.sample_type}-{len(selected)}条.xlsx"
     meta = {
@@ -1030,6 +1050,7 @@ def convert_split(source_path: Path) -> dict[str, Any]:
     need_manual = bool(transport_info.get("need_manual_check"))
     if need_manual and transport_info.get("manual_check_hint"):
         warnings.append(transport_info["manual_check_hint"])
+    warnings.append(UPLOAD_CHECK_REMINDER)
 
     return {
         "sheet_name": sheet,
@@ -1043,6 +1064,7 @@ def convert_split(source_path: Path) -> dict[str, Any]:
         "transport": transport_info.get("transport") or {},
         "need_manual_check": need_manual,
         "manual_check_hint": transport_info.get("manual_check_hint") or "",
+        "upload_check_reminder": UPLOAD_CHECK_REMINDER,
     }
 
 

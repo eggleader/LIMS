@@ -55,6 +55,7 @@ class AnalyzeResponse(BaseModel):
 
 class ConvertGuide(BaseModel):
     brms_upload_tip: str
+    upload_check_reminder: str = ""
     template_id: str
     template_file: str
     transport: dict[str, str] = Field(default_factory=dict)
@@ -97,3 +98,4 @@ class ConvertSplitResponse(BaseModel):
     transport: dict[str, str] = Field(default_factory=dict)
     need_manual_check: bool = False
     manual_check_hint: str = ""
+    upload_check_reminder: str = ""
