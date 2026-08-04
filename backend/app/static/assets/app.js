@@ -2906,7 +2906,7 @@ const App = {
                   :closable="false"
                   show-icon
                   style="margin-bottom:12px"
-                  :title="`文件 ${conv.analyze.file_name} · 有效 ${conv.analyze.total_rows} 行` + (conv.analyze.skipped_example_rows ? `（跳过示例 ${conv.analyze.skipped_example_rows} 行）` : '')"
+                  :title="('文件 ' + conv.analyze.file_name + ' · 有效 ' + conv.analyze.total_rows + ' 行') + (conv.analyze.skipped_example_rows ? ('（跳过示例 ' + conv.analyze.skipped_example_rows + ' 行）') : '')"
                 />
                 <el-alert
                   v-for="(w, i) in (conv.analyze.warnings || [])"
