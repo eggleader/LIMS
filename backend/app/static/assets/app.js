@@ -1338,7 +1338,30 @@ const App = {
       const a = analytics.value;
       const colors = { brms: '#1a5fb4', zblims: '#e6a23c', dcslims: '#67c23a' };
 
-      const chartTitle = { left: 'center', textStyle: { fontSize: 14, fontWeight: 600 } };
+      const chartTitle = {
+        left: 'center',
+        top: 6,
+        textStyle: { fontSize: 14, fontWeight: 600 },
+        padding: [0, 0, 12, 0],
+      };
+      /** 饼图：加大标题↔图、图↔底部图例间距，减轻标签挤压 */
+      const pieLayout = {
+        radius: ['32%', '52%'],
+        center: ['50%', '48%'],
+        avoidLabelOverlap: true,
+        label: {
+          formatter: '{b}\n{d}%',
+          fontSize: 11,
+          lineHeight: 14,
+        },
+        labelLine: { length: 14, length2: 10 },
+        labelLayout: { hideOverlap: true },
+      };
+      const pieLegendBottom = {
+        bottom: 10,
+        itemGap: 14,
+        padding: [8, 0, 0, 0],
+      };
 
       function initChart(inst, ref, reinit) {
         if (!ref.value) return null;
@@ -1355,8 +1378,8 @@ const App = {
         barChart?.setOption({
           title: { ...chartTitle, text: `三模块数量趋势（${a.range_label || '全部年份'}）` },
           tooltip: { trigger: 'axis' },
-          legend: { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], bottom: 4 },
-          grid: { left: 48, right: 20, top: 44, bottom: 52 },
+          legend: { data: ['BRMS', 'ZBLIMS', 'DCSLIMS'], ...pieLegendBottom },
+          grid: { left: 48, right: 20, top: 52, bottom: 56 },
           xAxis: { type: 'category', data: (a.timeline || []).map((t) => t.label) },
           yAxis: { type: 'value', minInterval: 1 },
           series: [
@@ -1378,10 +1401,10 @@ const App = {
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
           legend: {
             data: ['BRMS', 'ZBLIMS', 'DCSLIMS'],
-            bottom: 4,
+            ...pieLegendBottom,
             selected: { ...proportionModuleLegend },
           },
-          grid: { left: 0, right: 0, top: 0, bottom: 40, height: 0 },
+          grid: { left: 0, right: 0, top: 0, bottom: 52, height: 0 },
           xAxis: { show: false, type: 'category', data: [''] },
           yAxis: { show: false, type: 'value' },
           series: [
@@ -1422,10 +1445,11 @@ const App = {
               id: 'projectPie',
               type: 'pie',
               z: 10,
-              radius: ['36%', '58%'],
-              center: ['50%', '52%'],
+              ...pieLayout,
+              // 有底部图例时略上移中心，加大图与 legend 间距
+              center: ['50%', '46%'],
+              radius: ['30%', '48%'],
               data: pieData.length ? pieData : projectPiePlaceholder(),
-              label: { formatter: '{b}\n{d}%' },
             },
           ],
         });
@@ -1438,7 +1462,7 @@ const App = {
         classChart?.setOption({
           title: { ...chartTitle, text: '按物种纲统计（BRMS）' },
           tooltip: { trigger: 'axis' },
-          grid: { left: 52, right: 16, top: 44, bottom: 68 },
+          grid: { left: 52, right: 16, top: 52, bottom: 68 },
           xAxis: {
             type: 'category',
             data: classData.map((d) => d.name),
@@ -1457,10 +1481,10 @@ const App = {
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
           series: [{
             type: 'pie',
-            radius: ['36%', '62%'],
+            ...pieLayout,
             center: ['50%', '54%'],
             data: provData.length ? provData : [{ name: 'unknown', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{c}' },
+            label: { ...pieLayout.label, formatter: '{b}\n{c}' },
           }],
         });
         provinceChart?.resize();
@@ -1478,10 +1502,10 @@ const App = {
           tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
           series: [{
             type: 'pie',
-            radius: ['36%', '62%'],
+            ...pieLayout,
             center: ['50%', '54%'],
             data: kindData.length ? kindData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{c}' },
+            label: { ...pieLayout.label, formatter: '{b}\n{c}' },
           }],
         });
         kindChart?.resize();
@@ -1514,14 +1538,17 @@ const App = {
               ? `完成率 ${((done / total) * 100).toFixed(1)}%`
               : '暂无 BRMS 样本',
             subtextStyle: { fontSize: 12, color: '#666' },
+            itemGap: 8,
           },
           tooltip: { trigger: 'item', formatter: '{b}: {c} 样本 ({d}%)' },
           series: [{
             type: 'pie',
-            radius: ['36%', '62%'],
+            ...pieLayout,
+            // 有副标题，中心略下移，避免标题/副标题与扇区标签重叠
             center: ['50%', '56%'],
+            radius: ['30%', '48%'],
             data: seqData.length ? seqData : [{ name: '暂无', value: 1, itemStyle: { color: '#ddd' } }],
-            label: { formatter: '{b}\n{c}' },
+            label: { ...pieLayout.label, formatter: '{b}\n{c}' },
           }],
         });
         seqChart?.resize();

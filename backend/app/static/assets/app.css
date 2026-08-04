@@ -54,7 +54,7 @@ body { margin: 0; font-family: "PingFang SC", "Helvetica Neue", sans-serif; back
 .module-panel.labexp h4 { background: #f5f3ff; color: #7e22ce; }
 .nav-item.labexp-nav { color: #c4b5fd; }
 .hub-chart-card .el-card__body { padding: 10px 12px 8px; }
-.chart-box { height: 300px; width: 100%; min-height: 300px; }
+.chart-box { height: 360px; width: 100%; min-height: 360px; }
 .hub-charts-grid { margin-bottom: 16px; }
 .wizard-actions { margin-top: 16px; display: flex; gap: 10px; justify-content: flex-end; }
 .hub-filter-bar {
