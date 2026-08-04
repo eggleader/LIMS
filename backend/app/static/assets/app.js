@@ -2947,21 +2947,29 @@ const App = {
               </div>
 
               <div v-if="conv.mode==='manual'" class="conv-manual-list" v-loading="conv.filterLoading">
-                <h5 style="margin:8px 0">符合条件的模板（{{ conv.filteredTemplates.length }}）</h5>
+                <h5 style="margin:8px 0 12px">符合条件的模板（{{ conv.filteredTemplates.length }}）</h5>
                 <el-empty v-if="!conv.filteredTemplates.length" description="请选择容器类型/规格以筛选模板" :image-size="64" />
-                <el-radio-group v-else v-model="conv.selectedTemplate" class="conv-tpl-radios">
-                  <el-radio
+                <div v-else class="conv-tpl-list">
+                  <div
                     v-for="t in conv.filteredTemplates"
                     :key="t.file_name"
-                    :value="t.file_name"
-                    class="conv-tpl-radio"
+                    class="conv-tpl-row"
+                    :class="{ active: conv.selectedTemplate === t.file_name }"
+                    @click="selectConvTemplate(t.file_name)"
                   >
-                    <div>
-                      <div>{{ templateLabel(t) }}</div>
+                    <el-radio
+                      :model-value="conv.selectedTemplate"
+                      :value="t.file_name"
+                      @click.stop
+                      @change="selectConvTemplate(t.file_name)"
+                    >&nbsp;</el-radio>
+                    <div class="conv-tpl-row-body">
+                      <div class="conv-tpl-row-title">{{ templateLabel(t) }}</div>
+                      <div class="conv-tpl-row-meta">{{ t.file_name }}</div>
                       <div class="conv-tpl-req">必填：{{ (t.required_fields||[]).join('、') || '—' }}</div>
                     </div>
-                  </el-radio>
-                </el-radio-group>
+                  </div>
+                </div>
               </div>
 
               <div class="wizard-actions" style="justify-content:flex-start;margin-top:20px">
