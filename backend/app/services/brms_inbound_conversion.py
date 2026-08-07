@@ -203,7 +203,7 @@ def parse_template_filename(stem: str) -> dict[str, str | None]:
             container_type, container_spec = rest[0], rest[1]
             species_name = "-".join(rest[2:]) if len(rest) > 2 else None
     else:
-        # 4 段：如 15-组织-全虫-冻存管5ml
+        # 4 段：如 18-组织-全虫-冻存管5ml
         sample_subtype = parts[2]
         split = _split_container_token(parts[3])
         if not split:
@@ -790,6 +790,9 @@ def _build_mapped_row(
     if is_nucleic and conc is not None and vol_ul is not None:
         # ng/μl * μl = ng → μg
         total_ug = round(conc * vol_ul / 1000.0, 6)
+    # 冻存管：总量无值时默认 100 μg
+    if total_ug is None and "冻存管" in (template.container_type or ""):
+        total_ug = 100
 
     plate, position = well_coords(index)
 
